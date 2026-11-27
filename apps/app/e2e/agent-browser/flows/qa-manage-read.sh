@@ -35,11 +35,28 @@ for key in stablecoin security arcade confidential paused scaled blocklist allow
     check "$key: Token Address is the mint" equals "$(overview_value "Token Address")" "${mint:0:6}...${mint: -4}"
     check "$key: Decimals match the chain" equals "$(overview_value Decimals)" "$(jq -r .decimals <<<"$state")"
     supply="$(jq -r .supply <<<"$state")"
+    # The card first shows the supply saved in local storage and only later the live on-chain
+    # one, so poll until the page agrees with the chain (stale non-zero vs live zero, or the
+    # reverse, is the same race).
+    QA_SUPPLY_WANT="$supply"
+    QA_SUPPLY_DECIMALS="$(jq -r .decimals <<<"$state")"
+    QA_SUPPLY_SEEN=""
+    supply_shown_matches() {
+        local text
+        text="$(overview_value Supply)" || text=""
+        QA_SUPPLY_SEEN="$text"
+        if [[ "$QA_SUPPLY_WANT" == 0 ]]; then
+            [[ "$text" == "Mint tokens to get started" ]]
+        else
+            [[ "$(raw "${text//,/}" "$QA_SUPPLY_DECIMALS" 2>/dev/null)" == "$QA_SUPPLY_WANT" ]]
+        fi
+    }
+    eventually 15 supply_shown_matches || true
     if [[ "$supply" == 0 ]]; then
-        check "$key: supply 0 offers 'Mint tokens to get started'" equals "$(overview_value Supply)" "Mint tokens to get started"
+        check "$key: supply 0 offers 'Mint tokens to get started'" equals "$QA_SUPPLY_SEEN" "Mint tokens to get started"
     else
-        ui_supply="$(overview_value Supply | tr -d ',')"
-        check "$key: Supply matches the chain ($supply raw)" equals "$(raw "$ui_supply" "$(jq -r .decimals <<<"$state")")" "$supply"
+        ui_supply="${QA_SUPPLY_SEEN//,/}"
+        check "$key: Supply matches the chain ($supply raw; the page shows '$QA_SUPPLY_SEEN')" equals "$(raw "$ui_supply" "$QA_SUPPLY_DECIMALS" 2>/dev/null || echo "(not an amount: '$QA_SUPPLY_SEEN')")" "$supply"
     fi
     template="$(fixture "$key" template)"
     if [[ "$template" != Custom ]]; then
