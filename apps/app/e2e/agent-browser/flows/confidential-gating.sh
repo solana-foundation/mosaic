@@ -42,10 +42,9 @@ open_wizard "$FIXTURE_NO_CT_ARCADE"
 ab wait --text "does not support confidential transfers" --timeout 30000 >/dev/null || true
 check "step 2 says the mint does not support confidential transfers" \
     card_says "$STEP_APPROVE" "This mint does not support confidential transfers."
-# The wizard renders all eight cards for any address (confidential-wizard.tsx
-# has no early return), so Configure stays enabled and would spend on a doomed
-# transaction.
-known_defect HOO-1430 "Configure is disabled on a mint without the confidential extension" \
+# Fixed in #90 (configurePrereq in confidential-wizard.tsx): Configure used to
+# stay enabled here and would spend on a doomed transaction.
+check "Configure is disabled on a mint without the confidential extension" \
     not card_enabled "$STEP_CONFIGURE" "Configure account"
 
 step "a wallet address instead of a mint ($FIXTURE_WHITELIST_AUTHORITY)"
@@ -59,13 +58,11 @@ known_defect HOO-1430 "Configure is disabled for an address that is not a mint" 
 step "an address that is not base58 at all"
 ab errors --clear >/dev/null
 goto "/confidential/not-a-mint"
-wait_slow "Empty confidential balance"
-tag_cards >/dev/null
-sleep 8
-# resolveAta throws on the invalid address and nothing catches it, so every
-# card waits on "Resolving your token account…" forever.
-known_defect HOO-1430 "an invalid address gets a message instead of an endless 'Resolving…'" \
-    not card_says "$STEP_CONFIGURE" "Resolving your token account"
+# Fixed in #90: the page validates the URL (isAddress) and shows a message
+# instead of the wizard, which used to wait on "Resolving your token account…" forever.
+check "an invalid address gets an 'Invalid Token Address' message" wait_slow "Invalid Token Address"
+check "the message names the address as not a valid Solana address" \
+    contains "$(ab get text main)" "not-a-mint is not a valid Solana address."
 ab errors --clear >/dev/null
 
 step "no wallet connected"
@@ -81,16 +78,16 @@ open_wizard "$FIXTURE_OPTIN_CUSTOM"
 A_SHORT="$(wallet_short)"
 B_ADDRESS="$(wallet_ctl 'switchAccount()')"
 sleep 3
-# @solana/connector 0.1.4 updates `accounts` on a wallet `change` event but never
-# `selectedAccount`, so the app keeps acting as the old account.
-known_defect connector-0.1.4 "switching accounts in the wallet switches the app to ${B_ADDRESS:0:4}…" \
+# @solana/connector 0.1.4 updated `accounts` on a wallet `change` event but never
+# `selectedAccount`, so the app kept acting as the old account; 0.3.0 follows it.
+check "switching accounts in the wallet switches the app to ${B_ADDRESS:0:4}…" \
     not contains "$(ab get text header)" "$A_SHORT"
 wallet_ctl 'switchAccount()' >/dev/null
 sleep 2
 wallet_ctl 'disconnect()' >/dev/null
 sleep 3
-# The connector returns early on a `change` event with no accounts.
-known_defect connector-0.1.4 "disconnecting in the wallet shows the wallet gate" \
+# 0.1.4 returned early on a `change` event with no accounts; 0.3.0 does not.
+check "disconnecting in the wallet shows the wallet gate" \
     contains "$(ab get text main)" "Please connect your Solana wallet"
 # Leave the session connected for the next flow.
 ab reload >/dev/null
