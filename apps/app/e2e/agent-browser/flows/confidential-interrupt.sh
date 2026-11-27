@@ -105,7 +105,7 @@ done
 check "on chain: interrupted transfers moved nothing out of A" \
     equals "$(chain_field a "$MINT" decrypted.availableBalance)" "$((AVAILABLE_A - COMPLETED * $(raw 1)))"
 check "on chain: B received only the transfers that completed" \
-    equals "$(chain_field b "$MINT" decrypted.pendingBalance)" "$((PENDING_B + COMPLETED * $(raw 1)))"
+    equals "$(chain_field b "$MINT" decrypted.pendingBalance)" "$(raw_add "$PENDING_B" "$((COMPLETED * $(raw 1)))")"
 PENDING_B="$(chain_field b "$MINT" decrypted.pendingBalance)"
 
 step "a clean retry afterwards goes through once, with an accurate progress count"
@@ -118,7 +118,7 @@ check "the retry succeeds" equals "$ERROR" ""
 soft_check "the progress count ends at the plan's length ($PROGRESS)" \
     equals "${PROGRESS#*/}" "$(card_tx_count "$STEP_TRANSFER")"
 check "on chain: B received exactly 1 (no double charge)" \
-    await_chain b "$MINT" decrypted.pendingBalance "$((PENDING_B + $(raw 1)))"
+    await_chain b "$MINT" decrypted.pendingBalance "$(raw_add "$PENDING_B" "$(raw 1)")"
 
 step "withdraw: the wallet rejects a middle transaction"
 interrupted "$STEP_WITHDRAW" "Withdraw available → public" 2 "" 1

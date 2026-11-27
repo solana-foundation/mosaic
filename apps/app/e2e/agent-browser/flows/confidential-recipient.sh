@@ -74,7 +74,7 @@ PENDING_BEFORE="$(chain_field b "$MINT" decrypted.pendingBalance)"
 ERROR="$(send_to "$B_ADDRESS" 1)"
 [[ "$ERROR" == "$RATE_LIMITED_AFTER_SIGNING:"* ]] ||
     check "the transfer goes through once credits are back on" equals "$ERROR" ""
-check "on chain: B received it" await_chain b "$MINT" decrypted.pendingBalance "$((PENDING_BEFORE + $(raw 1)))"
+check "on chain: B received it" await_chain b "$MINT" decrypted.pendingBalance "$(raw_add "$PENDING_BEFORE" "$(raw 1)")"
 
 step "case 5: malformed recipient addresses"
 for bad in "not-base58!" "abc" "${A_ADDRESS:0:20}"; do
