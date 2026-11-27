@@ -42,8 +42,8 @@ open_wizard "$FIXTURE_NO_CT_ARCADE"
 ab wait --text "does not support confidential transfers" --timeout 30000 >/dev/null || true
 check "step 2 says the mint does not support confidential transfers" \
     card_says "$STEP_APPROVE" "This mint does not support confidential transfers."
-# Fixed in #90 (configurePrereq in confidential-wizard.tsx): Configure used to
-# stay enabled here and would spend on a doomed transaction.
+# Was HOO-1430, now fixed (configurePrereq in confidential-wizard.tsx):
+# Configure used to stay enabled here and would spend on a doomed transaction.
 check "Configure is disabled on a mint without the confidential extension" \
     not card_enabled "$STEP_CONFIGURE" "Configure account"
 
@@ -58,11 +58,12 @@ known_defect HOO-1430 "Configure is disabled for an address that is not a mint" 
 step "an address that is not base58 at all"
 ab errors --clear >/dev/null
 goto "/confidential/not-a-mint"
-# Fixed in #90: the page validates the URL (isAddress) and shows a message
+# Was HOO-1430, now fixed: the page validates the URL (isAddress) and shows a message
 # instead of the wizard, which used to wait on "Resolving your token account…" forever.
 check "an invalid address gets an 'Invalid Token Address' message" wait_slow "Invalid Token Address"
+main_text="$(ab get text main)"
 check "the message names the address as not a valid Solana address" \
-    contains "$(ab get text main)" "not-a-mint is not a valid Solana address."
+    contains "$main_text" "not-a-mint is not a valid Solana address."
 ab errors --clear >/dev/null
 
 step "no wallet connected"
