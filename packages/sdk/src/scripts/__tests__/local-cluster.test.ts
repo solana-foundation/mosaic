@@ -53,3 +53,25 @@ describe('waitForHealthy', () => {
         expect(result.status).toBe(0);
     }, 15_000);
 });
+
+describe('stopProcess', () => {
+    it('SIGKILLs a process that ignores SIGTERM once the grace period runs out', () => {
+        // A cluster that is slow to stop must not outlive the runner and keep its port busy.
+        const runner = `
+            import { spawn } from 'child_process';
+            const { stopProcess } = await import(${JSON.stringify(LOCAL_CLUSTER_URL)});
+            const child = spawn(process.execPath, [
+                '-e',
+                "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000);",
+            ], { stdio: ['ignore', 'pipe', 'ignore'] });
+            await new Promise(resolve => child.stdout.once('data', resolve));
+            await stopProcess(child, 'stubborn child', 200);
+            process.exit(child.signalCode === 'SIGKILL' ? 0 : 2);
+        `;
+        const result = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {
+            stdio: 'ignore',
+            timeout: 10_000,
+        });
+        expect(result.status).toBe(0);
+    }, 15_000);
+});

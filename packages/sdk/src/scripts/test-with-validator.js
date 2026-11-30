@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { setTimeout } from 'timers/promises';
 import { commandExitCode, installCleanup, jestPassthroughArgs, spawnJest, waitForHealthy } from './local-cluster.js';
 
 // SOLANA_RPC_PORT moves the validator off its default 8899 (the WebSocket port is always RPC + 1).
@@ -64,7 +65,7 @@ async function runTestsWithValidator() {
         // Handle validator errors
         validatorProcess.on('error', error => {
             console.error('Failed to start validator:', error.message);
-            process.exit(1);
+            shutdown(1);
         });
 
         await waitForHealthy(config.rpcUrl, Math.ceil(config.startupTimeoutMs / 1000), {
@@ -74,6 +75,9 @@ async function runTestsWithValidator() {
         }).catch(error => {
             throw startupError(error.message);
         });
+        // getHealth turns "ok" a moment before the validator reliably serves its first airdrops and
+        // transactions, so let it settle rather than flake the first test.
+        await setTimeout(2_000);
 
         console.log('Running tests...');
         const testExitCode = await spawnJest(['-c', 'jest.integration.config.js', ...jestPassthroughArgs()], {
@@ -83,13 +87,13 @@ async function runTestsWithValidator() {
         });
 
         console.log(`Tests completed with exit code: ${testExitCode}`);
-        process.exit(testExitCode);
+        await shutdown(testExitCode);
     } catch (error) {
         console.error('Error:', error.message);
-        process.exit(1);
+        await shutdown(1);
     }
 }
 
-installCleanup('Solana test validator', () => validatorProcess);
+const shutdown = installCleanup('Solana test validator', () => validatorProcess);
 
 runTestsWithValidator();

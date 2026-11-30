@@ -114,31 +114,56 @@ export function spawnJest(args, env) {
     return runToExitCode('jest', args, env);
 }
 
+/** Whether `proc` has exited, whether on its own or by a signal. */
+function hasExited(proc) {
+    return proc.exitCode !== null || proc.signalCode !== null;
+}
+
 /**
- * SIGTERM `getProc()`'s process whenever this process exits. Only synchronous work runs in an
- * 'exit' handler, so there is no delayed SIGKILL fallback; both clusters exit on SIGTERM.
+ * SIGTERM `proc` and wait for it to exit, escalating to SIGKILL after `graceMs`, so a cluster that
+ * is slow to stop can't keep its RPC port busy for the next run.
+ */
+export async function stopProcess(proc, name, graceMs = 5_000) {
+    if (!proc || hasExited(proc)) {
+        return;
+    }
+    console.log(`Shutting down ${name}...`);
+    const exited = new Promise(resolve => proc.once('exit', resolve));
+    proc.kill('SIGTERM');
+    const timeout = setTimeout(graceMs, 'timeout', { ref: false });
+    if ((await Promise.race([exited, timeout])) === 'timeout' && !hasExited(proc)) {
+        console.warn(`${name} did not stop within ${graceMs / 1000}s, sending SIGKILL`);
+        proc.kill('SIGKILL');
+        await exited;
+    }
+}
+
+/**
+ * Tear down `getProc()`'s process however this process ends, and return `shutdown(code)`, which
+ * stops the cluster (SIGTERM, then SIGKILL after a grace period) and then exits with `code`.
+ * Runners exit through `shutdown`; the synchronous 'exit' handler is only a last-resort SIGTERM
+ * for a path that calls `process.exit` directly, since no async work can run there.
  */
 export function installCleanup(name, getProc) {
-    function cleanup() {
-        const proc = getProc();
-        if (proc && proc.exitCode === null && !proc.killed) {
-            console.log(`Shutting down ${name}...`);
-            proc.kill('SIGTERM');
-        }
+    let shuttingDown = null;
+    function shutdown(code) {
+        shuttingDown ??= stopProcess(getProc(), name)
+            .catch(error => console.error(`Failed to stop ${name}:`, error))
+            .finally(() => process.exit(code));
+        return shuttingDown;
     }
 
-    process.on('exit', cleanup);
-    process.on('SIGINT', () => {
-        cleanup();
-        process.exit(130);
+    process.on('exit', () => {
+        const proc = getProc();
+        if (proc && !hasExited(proc)) {
+            proc.kill('SIGTERM');
+        }
     });
-    process.on('SIGTERM', () => {
-        cleanup();
-        process.exit(143);
-    });
+    process.on('SIGINT', () => shutdown(130));
+    process.on('SIGTERM', () => shutdown(143));
     process.on('uncaughtException', error => {
         console.error('Uncaught exception:', error);
-        cleanup();
-        process.exit(1);
+        shutdown(1);
     });
+    return shutdown;
 }

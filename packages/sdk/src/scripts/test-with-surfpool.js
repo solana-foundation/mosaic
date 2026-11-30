@@ -21,6 +21,9 @@ const config = {
 };
 
 let surfpoolProcess = null;
+// How surfpool exited, once it has: a surfpool that dies during startup (crash, bad flag, clean
+// exit) fails the run at once with this, instead of waiting out the startup timeout.
+let surfpoolExit = null;
 
 async function checkSurfpool() {
     const output = await commandOutput('surfpool', ['--version']);
@@ -73,17 +76,18 @@ async function runTestsWithSurfpool() {
 
         surfpoolProcess.on('error', error => {
             console.error('Failed to start surfpool:', error.message);
-            process.exit(1);
+            shutdown(1);
         });
-        surfpoolProcess.on('exit', code => {
-            if (code !== null && code !== 0) {
-                console.error(`surfpool exited early with code ${code}`);
-                process.exit(1);
-            }
+        surfpoolProcess.on('exit', (code, signal) => {
+            surfpoolExit = signal ? `signal ${signal}` : `exit code ${code}`;
         });
 
         const rpcUrl = `http://127.0.0.1:${config.rpcPort}`;
-        await waitForHealthy(rpcUrl, config.maxHealthCheckRetries);
+        await waitForHealthy(rpcUrl, config.maxHealthCheckRetries, {
+            assertAlive() {
+                if (surfpoolExit) throw new Error(`surfpool exited during startup with ${surfpoolExit}`);
+            },
+        });
 
         console.log('Running tests...');
         // One surfpool instance executes everything on a single SVM and resolves every unknown
@@ -99,13 +103,13 @@ async function runTestsWithSurfpool() {
         );
 
         console.log(`Tests completed with exit code: ${testExitCode}`);
-        process.exit(testExitCode);
+        await shutdown(testExitCode);
     } catch (error) {
         console.error('Error:', error.message);
-        process.exit(1);
+        await shutdown(1);
     }
 }
 
-installCleanup('surfpool', () => surfpoolProcess);
+const shutdown = installCleanup('surfpool', () => surfpoolProcess);
 
 runTestsWithSurfpool();
