@@ -200,6 +200,52 @@ describe('extra account meta codec', () => {
         const meta: ExtraAccountMeta = { config, isSigner: false, isWritable: false };
         expect(() => encodeExtraAccountMetas([meta])).toThrow(message);
     });
+
+    // Offsets into the encoded list: a 4-byte count, then the discriminator, so address config starts at 5.
+    test.each<[string, ExtraAccountMeta['config'], number[]]>([
+        [
+            'instruction-data seed index and length',
+            { __kind: 'ProgramPda', seeds: [{ __kind: 'InstructionData', index: 255, length: 255 }] },
+            [6, 7],
+        ],
+        ['account-key seed index', { __kind: 'ProgramPda', seeds: [{ __kind: 'AccountKey', index: 255 }] }, [6]],
+        [
+            'account-data seed accountIndex, dataIndex and length',
+            {
+                __kind: 'ProgramPda',
+                seeds: [{ __kind: 'AccountData', accountIndex: 255, dataIndex: 255, length: 255 }],
+            },
+            [6, 7, 8],
+        ],
+        [
+            'pubkey-data instruction offset',
+            { __kind: 'PubkeyData', pubkeyData: { __kind: 'InstructionData', index: 255 } },
+            [6],
+        ],
+        [
+            'pubkey-data account accountIndex and dataIndex',
+            { __kind: 'PubkeyData', pubkeyData: { __kind: 'AccountData', accountIndex: 255, dataIndex: 255 } },
+            [6, 7],
+        ],
+        // The discriminator is 128 + accountIndex, so the largest index that still fits a byte is 127.
+        ['the largest AccountPda program index (127)', { __kind: 'AccountPda', accountIndex: 127, seeds: [] }, [4]],
+    ])('encodes the upper bound of %s as 0xff', (_, config, positions) => {
+        const bytes = encodeExtraAccountMetas([{ config, isSigner: false, isWritable: false }]);
+        for (const position of positions) expect(bytes[position]).toBe(0xff);
+    });
+
+    test('encodes a literal seed filling the whole 32-byte address config, and rejects one byte more', () => {
+        // Address config is 32 bytes: 1 kind byte + 1 length byte + 30 literal bytes.
+        const literal = (length: number): ExtraAccountMeta => ({
+            config: { __kind: 'ProgramPda', seeds: [{ __kind: 'Literal', bytes: new Uint8Array(length).fill(0xff) }] },
+            isSigner: false,
+            isWritable: false,
+        });
+        const bytes = encodeExtraAccountMetas([literal(30)]);
+        expect(bytes[6]).toBe(30);
+        expect(bytes.slice(7, 37).every(byte => byte === 0xff)).toBe(true);
+        expect(() => encodeExtraAccountMetas([literal(31)])).toThrow('over the 32-byte limit');
+    });
 });
 
 describe('resolveExtraAccountMetasForExecute', () => {
