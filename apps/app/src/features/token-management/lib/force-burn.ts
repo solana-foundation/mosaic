@@ -1,5 +1,9 @@
 import { type Address, type TransactionModifyingSigner, isAddress } from '@solana/kit';
-import { createForceBurnTransaction, validatePermanentDelegateForBurn } from '@solana/mosaic-sdk';
+import {
+    createForceBurnTransaction,
+    validateDecimalAmount,
+    validatePermanentDelegateForBurn,
+} from '@solana/mosaic-sdk';
 import { executeTokenAction } from './token-action';
 
 export interface ForceBurnOptions {
@@ -37,11 +41,7 @@ function validateForceBurnOptions(options: ForceBurnOptions): void {
         throw new Error('Invalid source address format');
     }
 
-    // Validate amount is a positive number
-    const amount = parseFloat(options.amount);
-    if (isNaN(amount) || amount <= 0) {
-        throw new Error('Amount must be a positive number');
-    }
+    validateDecimalAmount(options.amount);
 }
 
 /**
@@ -77,7 +77,7 @@ export const forceBurnTokens = (
                 rpc,
                 options.mintAddress as Address,
                 options.fromAddress as Address,
-                parseFloat(options.amount),
+                options.amount,
                 signer, // permanentDelegate
                 signer, // feePayer
             );

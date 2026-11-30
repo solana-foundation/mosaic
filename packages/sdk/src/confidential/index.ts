@@ -21,8 +21,10 @@ export {
 
 // `tokenAmountToRaw` is the validated decimal→raw scaler the builders use
 // internally, exported for callers that scale amounts by the mint's decimals
-// themselves. The root `decimalAmountToRaw` silently truncates over-precision;
-// this one rejects it, along with non-numeric input and out-of-u64 results.
+// themselves. Prefer it when you already have a trimmed decimal string or
+// bigint: it rejects over-precision, non-numeric input and out-of-u64 results.
+// The root `decimalAmountToRaw` also rejects over-precise strings; numbers are
+// rounded half-up, so keep amounts as strings when exactness matters.
 export { tokenAmountToRaw, type RecordBackedProof, type TokenAmount } from './util.js';
 
 // A UI has to tell "the user dismissed the wallet prompt" from "this wallet

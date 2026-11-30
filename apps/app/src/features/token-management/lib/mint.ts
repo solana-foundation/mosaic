@@ -1,5 +1,5 @@
 import { type Address, type TransactionModifyingSigner, isAddress } from '@solana/kit';
-import { createMintToTransaction } from '@solana/mosaic-sdk';
+import { createMintToTransaction, validateDecimalAmount } from '@solana/mosaic-sdk';
 import { executeTokenAction } from './token-action';
 
 export interface MintOptions {
@@ -36,10 +36,7 @@ function validateMintOptions(options: MintOptions): void {
         throw new Error('Invalid recipient address format');
     }
 
-    const amount = parseFloat(options.amount);
-    if (isNaN(amount) || amount <= 0) {
-        throw new Error('Amount must be a positive number');
-    }
+    validateDecimalAmount(options.amount);
 }
 
 /**
@@ -73,7 +70,7 @@ export const mintTokens = (options: MintOptions, signer: TransactionModifyingSig
                 rpc,
                 options.mintAddress as Address,
                 options.recipient as Address,
-                parseFloat(options.amount),
+                options.amount,
                 signer, // mintAuthority
                 signer, // feePayer
             ),
