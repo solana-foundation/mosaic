@@ -1,4 +1,9 @@
-import { createLazyKeyPairSignerFromBytes, createNoopSigner, generateKeyPairSigner } from '@solana/kit';
+import {
+    type TransactionSigner,
+    createLazyKeyPairSignerFromBytes,
+    createNoopSigner,
+    generateKeyPairSigner,
+} from '@solana/kit';
 import { getSharedFeePayerSigner, resolveFeePayerAndAuthority, resolveSigners } from '../signers.js';
 
 describe('getSharedFeePayerSigner', () => {
@@ -88,5 +93,38 @@ describe('resolveSigners', () => {
         const [payer, owner] = resolveSigners(createNoopSigner(lazy.address), lazy);
         expect(payer).toBe(lazy);
         expect(owner).toBe(lazy);
+    });
+
+    // A no-op signer from a second Kit copy or another bundler has the same body,
+    // but formatted differently and with renamed parameters.
+    it.each([
+        ['a minified arrow', 'e=>Promise.resolve(e.map(()=>Object.freeze({})))'],
+        [
+            'a down-levelled function',
+            'function (txs) { return Promise.resolve(txs.map(function () { return Object.freeze({}); })); }',
+        ],
+    ])('prefers a real signer over a no-op signer written as %s', async (_, body) => {
+        const owner = await generateKeyPairSigner();
+        const method = new Function(`return ${body}`)() as () => Promise<unknown[]>;
+        const foreignNoop = Object.freeze({
+            address: owner.address,
+            signMessages: method,
+            signTransactions: method,
+        }) as unknown as TransactionSigner;
+        const [payer, authority] = resolveSigners(foreignNoop, owner);
+        expect(payer).toBe(owner);
+        expect(authority).toBe(owner);
+    });
+
+    it('keeps a frozen signer with real signing methods as a real one', async () => {
+        const [first, second] = await Promise.all([generateKeyPairSigner(), generateKeyPairSigner()]);
+        const custom = Object.freeze({
+            address: second.address,
+            signMessages: first.signMessages,
+            signTransactions: first.signTransactions,
+        }) as unknown as TransactionSigner;
+        const [a, b] = resolveSigners(custom, createNoopSigner(second.address));
+        expect(a).toBe(custom);
+        expect(b).toBe(custom);
     });
 });

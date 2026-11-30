@@ -19,18 +19,40 @@ export function toSigner(value: AddressOrSigner): TransactionSigner<string> {
 
 const NOOP_SIGNER_KEYS = ['address', 'signMessages', 'signTransactions'];
 
-// Method sources of a reference Kit no-op signer, to compare candidates against.
+/** Strips whitespace, so formatting and minification don't change how a method source compares. */
+function compactSource(fn: unknown): string {
+    return typeof fn === 'function' ? Function.prototype.toString.call(fn).replace(/\s+/g, '') : '';
+}
+
+// Method sources of this Kit copy's no-op signer, to compare candidates against.
 const NOOP_REFERENCE = createNoopSigner('11111111111111111111111111111111' as Address);
-const NOOP_SIGN_MESSAGES_SOURCE = String(NOOP_REFERENCE.signMessages);
-const NOOP_SIGN_TRANSACTIONS_SOURCE = String(NOOP_REFERENCE.signTransactions);
+const NOOP_REFERENCE_SOURCES = new Set([
+    compactSource(NOOP_REFERENCE.signMessages),
+    compactSource(NOOP_REFERENCE.signTransactions),
+]);
+
+// Kit's no-op method body, `items => Promise.resolve(items.map(() => Object.freeze({})))`, with
+// whitespace stripped and any parameter name, as an arrow or as a down-levelled function. This
+// recognises a no-op signer from another Kit copy or bundle, whose source differs from the
+// reference only by formatting and renamed parameters.
+const NOOP_METHOD_PATTERNS = [
+    /^\(?([A-Za-z_$][\w$]*)\)?=>Promise\.resolve\(\1\.map\(\(\)=>Object\.freeze\(\{\}\)\)\)$/,
+    /^function[\w$]*\(([A-Za-z_$][\w$]*)\)\{returnPromise\.resolve\(\1\.map\(function\(\)\{returnObject\.freeze\(\{\}\);?\}\)\);?\}$/,
+];
+
+function isNoopMethod(fn: unknown): boolean {
+    const source = compactSource(fn);
+    return NOOP_REFERENCE_SOURCES.has(source) || NOOP_METHOD_PATTERNS.some(pattern => pattern.test(source));
+}
 
 /**
  * Whether a signer is a Kit `createNoopSigner` result: a frozen object with
  * exactly `address`, `signMessages` and `signTransactions`, whose methods are
  * Kit's no-op ones. Shape alone isn't enough: Kit's lazy key pair signer
  * (`createLazyKeyPairSignerFromBytes`) has the same frozen shape but really signs,
- * so the method sources are compared too. A no-op signer from a different Kit copy
- * whose methods read differently counts as real, and the first signer given for
+ * so the method sources are compared too, ignoring whitespace and parameter names
+ * so that a no-op signer from another Kit copy or bundler still matches. A signer
+ * whose methods do anything else counts as real, and the first signer given for
  * its key wins.
  */
 function isNoopSigner(signer: TransactionSigner<string>): boolean {
@@ -42,9 +64,7 @@ function isNoopSigner(signer: TransactionSigner<string>): boolean {
         return false;
     }
     const { signMessages, signTransactions } = signer as unknown as Record<string, unknown>;
-    return (
-        String(signMessages) === NOOP_SIGN_MESSAGES_SOURCE && String(signTransactions) === NOOP_SIGN_TRANSACTIONS_SOURCE
-    );
+    return isNoopMethod(signMessages) && isNoopMethod(signTransactions);
 }
 
 /**
