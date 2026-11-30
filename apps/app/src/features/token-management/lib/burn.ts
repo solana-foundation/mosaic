@@ -1,5 +1,5 @@
 import { type Address, type TransactionModifyingSigner, isAddress } from '@solana/kit';
-import { createBurnTransaction } from '@solana/mosaic-sdk';
+import { createBurnTransaction, validateDecimalAmount } from '@solana/mosaic-sdk';
 import { executeTokenAction } from './token-action';
 
 export interface BurnOptions {
@@ -29,10 +29,7 @@ function validateBurnOptions(options: BurnOptions): void {
         throw new Error('Invalid mint address format');
     }
 
-    const amount = parseFloat(options.amount);
-    if (isNaN(amount) || amount <= 0) {
-        throw new Error('Amount must be a positive number');
-    }
+    validateDecimalAmount(options.amount);
 }
 
 /**
@@ -49,7 +46,7 @@ export const burnTokens = (options: BurnOptions, signer: TransactionModifyingSig
         signer,
         validate: validateBurnOptions,
         buildTransaction: async ({ rpc, signer, options }) =>
-            createBurnTransaction(rpc, options.mintAddress as Address, signer, parseFloat(options.amount), signer),
+            createBurnTransaction(rpc, options.mintAddress as Address, signer, options.amount, signer),
         buildSuccessResult: (_, options) => ({
             burnedAmount: options.amount,
         }),

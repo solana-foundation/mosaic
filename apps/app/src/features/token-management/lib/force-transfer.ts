@@ -1,5 +1,9 @@
 import { type Address, type TransactionModifyingSigner, isAddress } from '@solana/kit';
-import { createForceTransferTransaction, validatePermanentDelegate } from '@solana/mosaic-sdk';
+import {
+    createForceTransferTransaction,
+    validateDecimalAmount,
+    validatePermanentDelegate,
+} from '@solana/mosaic-sdk';
 import { executeTokenAction } from './token-action';
 
 export interface ForceTransferOptions {
@@ -42,11 +46,7 @@ function validateForceTransferOptions(options: ForceTransferOptions): void {
         throw new Error('Invalid destination address format');
     }
 
-    // Validate amount is a positive number
-    const amount = parseFloat(options.amount);
-    if (isNaN(amount) || amount <= 0) {
-        throw new Error('Amount must be a positive number');
-    }
+    validateDecimalAmount(options.amount);
 }
 
 /**
@@ -83,7 +83,7 @@ export const forceTransferTokens = (
                 options.mintAddress as Address,
                 options.fromAddress as Address,
                 options.toAddress as Address,
-                parseFloat(options.amount),
+                options.amount,
                 signer, // permanentDelegate
                 signer, // feePayer
             );
