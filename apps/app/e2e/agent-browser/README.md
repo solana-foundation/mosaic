@@ -28,8 +28,8 @@ There are two ways in:
 ## Running
 
 ```bash
-npm i -g agent-browser@0.41.2 && agent-browser install    # once, at the version the harness is tested with
 cd apps/app
+pnpm install && pnpm e2e:agent:install                # once: the pinned agent-browser, then its Chrome
 pnpm build && pnpm start                           # in another terminal (or pnpm dev, see Gotchas)
 pnpm e2e:agent                                     # the smoke group
 pnpm e2e:agent connect                             # a single flow
@@ -82,7 +82,7 @@ finish_flow
 - **Locators:** `find role|label|placeholder|text … click|fill` and `wait --text`; never snapshot refs. Where the app gives nothing to hold on to, tag elements from the page with `js` (an `eval` wrapper that prints JSON) and target the tag.
 - **The chain:** `chain.mjs` (`CHAIN token --role a --mint M`, `token_field`, `await_value`, `sol_of`, `raw`, `raw_add`) reads what a step did on chain, and sets up what the UI cannot (`create-ata`, `fund`). Wallet-side failure modes are `wallet_ctl` and `sign_count`.
 - **Add it to a group** in `groups/`, and a row to the suite table above.
-- **Run it** on its own first, `HEADED=1 KEEP_OPEN=1`, then explore the leftover session with `agent-browser --session <name> snapshot -i`.
+- **Run it** on its own first, `HEADED=1 KEEP_OPEN=1`, then explore the leftover session with `pnpm exec agent-browser --session <name> snapshot -i`.
 
 ## How the test wallet works
 

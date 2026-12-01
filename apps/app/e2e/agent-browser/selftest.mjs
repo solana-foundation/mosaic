@@ -473,6 +473,7 @@ function runHarness(args, env = {}, stubEval = []) {
         env: {
             ...BASE_ENV,
             PATH: `${BIN}:${process.env.PATH}`,
+            AB_BIN: join(BIN, 'agent-browser'),
             BASE_URL: server.url,
             SOLANA_RPC_URL: server.url,
             AB_SESSION: 'st',

@@ -14,7 +14,7 @@ The app is driven by [agent-browser](https://agent-browser.dev), and it connects
 
 ### 1. Tooling is ready
 
-`agent-browser doctor` reports `Launch test: pass`. If `agent-browser` is missing: `npm i -g agent-browser@0.41.2 && agent-browser install` (the version this harness is tested with; `agent-browser --version` shows the one installed). On Linux a failed launch citing a missing `lib*.so` needs the Chrome runtime libraries (`agent-browser install --with-deps`, or `apt-get install` the libraries `ldd` reports as not found).
+agent-browser is a devDependency of `apps/app`, pinned to an exact version in its `package.json` and locked in `pnpm-lock.yaml`. Run it from `apps/app` as `pnpm exec agent-browser`, never a global install; every `agent-browser` command below means that. `pnpm exec agent-browser doctor` reports `Launch test: pass`. If the binary or its Chrome is missing: `pnpm install && pnpm e2e:agent:install`. On Linux a failed launch citing a missing `lib*.so` needs the Chrome runtime libraries (`pnpm exec agent-browser install --with-deps`, or `apt-get install` the libraries `ldd` reports as not found).
 
 ### 2. A dev server is answering
 
@@ -30,7 +30,7 @@ Pick a fresh session name, then launch it with the init script and the page in o
 
 ```bash
 S="ui-verify-$(date +%s)"
-agent-browser --session "$S" --init-script "$PWD/.agent-browser/test-wallet.js" open http://localhost:3000/
+pnpm exec agent-browser --session "$S" --init-script "$PWD/.agent-browser/test-wallet.js" open http://localhost:3000/
 ```
 
 Every later command passes the same `--session "$S"`. To connect: click "Connect Wallet", `wait --text "Mosaic Test Wallet"`, then click it. The header then shows the address the build printed, shortened to its first and last four characters. Under `next dev` every full page load (`open`, `reload`) lands disconnected, so connect again after each one; a production build (`pnpm build && pnpm start`) reconnects by itself.
@@ -49,7 +49,7 @@ Done means: every claim in your report is backed by a snapshot line, a `get text
 
 ### 6. Clean up and report
 
-`agent-browser --session "$S" close`, then delete the wallet bundles, because each one embeds a secret key. From `apps/app`, first remove the ones this session built: `rm -f .agent-browser/test-wallet.js`, plus every `--out` path you passed. Then sweep the bundles that `KEEP_OPEN=1` or killed `pnpm e2e:agent` runs left in `runs/<run id>/`, but only while no run is in progress, because a live run builds its bundles before its browsers load them: `pgrep -f '[e]2e/agent-browser/run.sh' >/dev/null || find .agent-browser/runs -name 'test-wallet-*.js' -delete`. The sweep keeps the runs' results and screenshots; when a run is in progress it is skipped, so say so in the report. Report what you verified, the evidence, and any page errors. Stop the dev server only if you started it.
+`pnpm exec agent-browser --session "$S" close`, then delete the wallet bundles, because each one embeds a secret key. From `apps/app`, first remove the ones this session built: `rm -f .agent-browser/test-wallet.js`, plus every `--out` path you passed. Then sweep the bundles that `KEEP_OPEN=1` or killed `pnpm e2e:agent` runs left in `runs/<run id>/`, but only while no run is in progress, because a live run builds its bundles before its browsers load them: `pgrep -f '[e]2e/agent-browser/run.sh' >/dev/null || find .agent-browser/runs -name 'test-wallet-*.js' -delete`. The sweep keeps the runs' results and screenshots; when a run is in progress it is skipped, so say so in the report. Report what you verified, the evidence, and any page errors. Stop the dev server only if you started it.
 
 ## Reference
 

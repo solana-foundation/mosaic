@@ -19,6 +19,8 @@ set -euo pipefail
 
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${BASE_URL:=http://localhost:3000}"
+# The agent-browser pinned in package.json; run.sh exports the same default.
+: "${AB_BIN:=$(cd "$E2E_DIR/../.." && pwd)/node_modules/.bin/agent-browser}"
 : "${AB_SESSION:=mosaic-e2e}" # run.sh sets a per-run name
 # Run artifacts: screenshots, results.tsv, and values handed between flows (e.g. mint.txt).
 : "${OUT:=$(cd "$E2E_DIR/../.." && pwd)/.agent-browser/runs/latest}"
@@ -54,7 +56,7 @@ on_exit() {
 trap 'on_exit "$BASH_COMMAND"' EXIT
 
 ab() {
-    agent-browser --session "$AB_ACTIVE" "$@"
+    "$AB_BIN" --session "$AB_ACTIVE" "$@"
 }
 
 # Runs one command against another wallet's session: `as_wallet b ab open ...`.

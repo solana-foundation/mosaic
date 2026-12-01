@@ -29,6 +29,8 @@
 #   KEEP_OPEN=1                 leave the sessions open afterwards for poking around, and keep
 #                               the run's wallet bundles (they embed the secret keys; otherwise
 #                               they are deleted when the run ends)
+#   AB_BIN                      agent-browser binary (default: the version pinned in
+#                               apps/app/package.json, from node_modules/.bin)
 #   AB_SESSION                  session name prefix (default: mosaic-e2e-<run id>)
 #   REUSE_OUT=<run id>          copy that run's handed-over files (mint-*.json, *.txt)
 #                               into this run, e.g. to resume after a failure
@@ -38,6 +40,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP_ROOT="$(cd "$HERE/../.." && pwd)"
+# The agent-browser pinned in package.json, never a global install.
+export AB_BIN="${AB_BIN:-$APP_ROOT/node_modules/.bin/agent-browser}"
 GROUPS_DIR="$HERE/groups"
 
 # Before lib.sh is sourced there is no results file to record a failure in.
@@ -148,7 +152,7 @@ close_sessions() {
     [[ -n "$LAUNCHED" ]] || return 0
     local role
     if [[ "${KEEP_OPEN:-}" == 1 ]]; then
-        echo "sessions left open: agent-browser --session $AB_SESSION snapshot -i (roles:$LAUNCHED)"
+        echo "sessions left open: pnpm exec agent-browser --session $AB_SESSION snapshot -i (roles:$LAUNCHED)"
     else
         for role in $LAUNCHED; do as_wallet "$role" ab close >/dev/null 2>&1 || true; done
     fi
@@ -209,7 +213,8 @@ for setting in MIN_SOL_A MIN_SOL_B TOP_UP_A; do
 done
 
 step "pre-flight"
-command -v agent-browser >/dev/null || fail "agent-browser not installed: npm i -g agent-browser@0.41.2 && agent-browser install"
+[[ -x "$AB_BIN" ]] || fail "agent-browser not installed at $AB_BIN: run pnpm install, then pnpm e2e:agent:install"
+"$AB_BIN" --version 2>/dev/null || echo "agent-browser (version unknown)"
 command -v jq >/dev/null || fail "jq not installed"
 # The test wallet signs with WebCrypto, which browsers only offer to secure
 # contexts: https, or http on a loopback host.

@@ -1,3 +1,8 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+
+# agent-browser ships its native binaries in the tarball; its postinstall only
+# re-downloads a missing one from GitHub, so it never needs to run.
+ignoredBuiltDependencies:
+  - agent-browser
