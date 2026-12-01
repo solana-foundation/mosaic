@@ -49,7 +49,7 @@ Done means: every claim in your report is backed by a snapshot line, a `get text
 
 ### 6. Clean up and report
 
-`agent-browser --session "$S" close`, then delete `.agent-browser/test-wallet.js` (it embeds the secret key). Report what you verified, the evidence, and any page errors. Stop the dev server only if you started it.
+`agent-browser --session "$S" close`, then delete every wallet bundle under `.agent-browser/`, because each one embeds a secret key: from `apps/app`, `find .agent-browser -name '*.js' -delete`. That covers the default bundle, any `--out` bundle, and the bundles a `KEEP_OPEN=1` or killed `pnpm e2e:agent` run left in `runs/<run id>/`, while keeping the runs' results and screenshots. Report what you verified, the evidence, and any page errors. Stop the dev server only if you started it.
 
 ## Reference
 
