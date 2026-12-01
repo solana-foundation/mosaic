@@ -14,7 +14,7 @@ The app is driven by [agent-browser](https://agent-browser.dev), and it connects
 
 ### 1. Tooling is ready
 
-`agent-browser doctor` reports `Launch test: pass`. If `agent-browser` is missing: `npm i -g agent-browser && agent-browser install`. On Linux a failed launch citing a missing `lib*.so` needs the Chrome runtime libraries (`agent-browser install --with-deps`, or `apt-get install` the libraries `ldd` reports as not found).
+`agent-browser doctor` reports `Launch test: pass`. If `agent-browser` is missing: `npm i -g agent-browser@0.41.2 && agent-browser install` (the version this harness is tested with; `agent-browser --version` shows the one installed). On Linux a failed launch citing a missing `lib*.so` needs the Chrome runtime libraries (`agent-browser install --with-deps`, or `apt-get install` the libraries `ldd` reports as not found).
 
 ### 2. A dev server is answering
 

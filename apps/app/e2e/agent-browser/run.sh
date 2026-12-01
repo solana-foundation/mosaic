@@ -209,7 +209,7 @@ for setting in MIN_SOL_A MIN_SOL_B TOP_UP_A; do
 done
 
 step "pre-flight"
-command -v agent-browser >/dev/null || fail "agent-browser not installed: npm i -g agent-browser && agent-browser install"
+command -v agent-browser >/dev/null || fail "agent-browser not installed: npm i -g agent-browser@0.41.2 && agent-browser install"
 command -v jq >/dev/null || fail "jq not installed"
 # The test wallet signs with WebCrypto, which browsers only offer to secure
 # contexts: https, or http on a loopback host.

@@ -28,7 +28,7 @@ There are two ways in:
 ## Running
 
 ```bash
-npm i -g agent-browser && agent-browser install    # once
+npm i -g agent-browser@0.41.2 && agent-browser install    # once, at the version the harness is tested with
 cd apps/app
 pnpm build && pnpm start                           # in another terminal (or pnpm dev, see Gotchas)
 pnpm e2e:agent                                     # the smoke group
