@@ -93,7 +93,7 @@ All are inlined at build time, so changing any of them requires a rebuild/redepl
 - `NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL`: Custom RPC endpoint for **devnet** only. If not set, devnet uses `https://api.devnet.solana.com`, which is rate-limited and may reject browser writes; confidential transfers need a provider endpoint here.
 - `NEXT_PUBLIC_SOLANA_TESTNET_RPC_URL`: Custom RPC endpoint for **testnet** only. If not set, testnet uses `https://api.testnet.solana.com`.
 
-Each RPC variable applies to its own network only, so a mainnet endpoint can never end up behind the Devnet entry, and an overridden network is labelled "(Env RPC)" in the cluster switcher. All of them are exposed to the client and available in production builds. See `.env.example` for more details.
+Each RPC variable applies to its own network only, so a mainnet endpoint can never end up behind the Devnet entry, and an overridden network is labelled "(Env RPC)" in the cluster switcher. `next build` and `next dev` ask each set endpoint for its genesis hash and fail when it serves a different public cluster than its variable's network. All of them are exposed to the client and available in production builds. See `.env.example` for more details.
 
 ## Development
 

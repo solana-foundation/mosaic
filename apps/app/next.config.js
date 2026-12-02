@@ -1,22 +1,21 @@
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from 'next/constants.js';
 
-/** The app's custom RPC endpoint; see providers.tsx. */
-const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+/**
+ * The per-network RPC variables, keyed by the network each one serves; mirrors
+ * getEnvRpcUrl() in src/lib/solana/network.ts.
+ */
+const RPC_URL_VARS = {
+    'mainnet-beta': 'NEXT_PUBLIC_SOLANA_RPC_URL',
+    devnet: 'NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL',
+    testnet: 'NEXT_PUBLIC_SOLANA_TESTNET_RPC_URL',
+};
 
-/** Genesis hashes of the public clusters, keyed by NEXT_PUBLIC_SOLANA_NETWORK value. */
+/** Genesis hashes of the public clusters, keyed by network name. */
 const GENESIS_HASHES = {
     devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
     testnet: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
     'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
 };
-
-/** Mirrors getConfiguredNetwork() in src/lib/solana/network.ts. */
-function configuredNetwork() {
-    const value = process.env.NEXT_PUBLIC_SOLANA_NETWORK?.trim().toLowerCase();
-    if (value === 'mainnet' || value === 'mainnet-beta') return 'mainnet-beta';
-    if (value === 'testnet') return 'testnet';
-    return 'devnet';
-}
 
 /** Hides query strings, where providers put API keys. */
 function redact(url) {
@@ -29,13 +28,13 @@ function redact(url) {
 }
 
 /**
- * The app attaches the env RPC to the configured network's cluster, so a URL
- * that serves another public cluster would put e.g. mainnet behind the Devnet
- * label. Refuse that. An unknown genesis hash (a local validator, surfpool) is
+ * Each RPC variable replaces one network's endpoint, so a URL that serves
+ * another public cluster would put e.g. mainnet behind the Devnet entry, where
+ * test actions move real funds. Refuse that. An unknown genesis hash (a local validator, surfpool) is
  * allowed, and an endpoint that is unreachable or replies with an error only
  * warns, so offline builds still work.
  */
-async function assertRpcServesNetwork(url, network) {
+async function assertRpcServesNetwork(variable, url, network) {
     let genesisHash;
     try {
         const response = await fetch(url, {
@@ -58,8 +57,8 @@ async function assertRpcServesNetwork(url, network) {
     const served = Object.keys(GENESIS_HASHES).find(name => GENESIS_HASHES[name] === genesisHash);
     if (served && served !== network) {
         throw new Error(
-            `The RPC URL ${redact(url)} serves ${served}, but the app's network is ${network}. ` +
-                `Set NEXT_PUBLIC_SOLANA_NETWORK=${served} or point the RPC URL at ${network}.`,
+            `${variable} (${redact(url)}) serves ${served}, but it is the ${network} endpoint. ` +
+                `Point it at ${network}, or move the URL to ${RPC_URL_VARS[served]}.`,
         );
     }
 }
@@ -136,8 +135,11 @@ const nextConfig = {
 };
 
 export default async function config(phase) {
-    if (rpcUrl && (phase === PHASE_PRODUCTION_BUILD || phase === PHASE_DEVELOPMENT_SERVER)) {
-        await assertRpcServesNetwork(rpcUrl, configuredNetwork());
+    if (phase === PHASE_PRODUCTION_BUILD || phase === PHASE_DEVELOPMENT_SERVER) {
+        for (const [network, variable] of Object.entries(RPC_URL_VARS)) {
+            const url = process.env[variable];
+            if (url) await assertRpcServesNetwork(variable, url, network);
+        }
     }
     return nextConfig;
 }
