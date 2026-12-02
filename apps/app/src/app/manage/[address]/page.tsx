@@ -19,6 +19,7 @@ import {
     Lock,
 } from 'lucide-react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useParams, useRouter } from 'next/navigation';
 import { TokenDisplay } from '@/types/token';
 import { Spinner } from '@/components/ui/spinner';
@@ -510,10 +511,12 @@ function ManageTokenConnected({ address }: { address: string }) {
                             </Link>
                             <div className="h-12 w-12 rounded-full bg-primary/5 flex items-center justify-center border border-primary/10 overflow-hidden">
                                 {token.image ? (
-                                    // eslint-disable-next-line @next/next/no-img-element -- token images are arbitrary metadata URLs; next/image would need an open remotePatterns proxy
-                                    <img
+                                    <Image
                                         src={token.image}
                                         alt={token.name || 'Token'}
+                                        width={48}
+                                        height={48}
+                                        unoptimized
                                         className="h-full w-full object-cover"
                                     />
                                 ) : (

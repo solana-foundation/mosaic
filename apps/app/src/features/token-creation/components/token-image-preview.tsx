@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import { cn } from '@/lib/utils';
 import { IconHexagonFill } from 'symbols-react';
 
@@ -89,11 +90,13 @@ export function TokenImagePreview({ uri, symbol, className }: TokenImagePreviewP
             {isLoading ? (
                 <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
             ) : imageUrl && !error ? (
-                // eslint-disable-next-line @next/next/no-img-element -- token images are arbitrary metadata URLs; next/image would need an open remotePatterns proxy
-                <img
+                <Image
                     src={imageUrl}
                     alt={symbol || 'Token'}
-                    className="w-full h-full object-cover"
+                    fill
+                    sizes="96px"
+                    unoptimized
+                    className="object-cover"
                     onError={() => setError(true)}
                 />
             ) : (

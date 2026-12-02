@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Trash2, ExternalLink, MoreHorizontal } from 'lucide-react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -136,10 +137,12 @@ export function TokenCard({ token, onDelete }: TokenCardProps) {
                     <div className="flex items-start justify-between mb-6">
                         <div className="h-12 w-12 rounded-full bg-primary/5 flex items-center justify-center border border-primary/10 overflow-hidden">
                             {token.image ? (
-                                // eslint-disable-next-line @next/next/no-img-element -- token images are arbitrary metadata URLs; next/image would need an open remotePatterns proxy
-                                <img
+                                <Image
                                     src={token.image}
                                     alt={token.name || 'Token'}
+                                    width={48}
+                                    height={48}
+                                    unoptimized
                                     className="h-full w-full object-cover"
                                 />
                             ) : (
