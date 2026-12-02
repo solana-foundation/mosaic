@@ -1,7 +1,11 @@
 import { spawn } from 'child_process';
 import { setTimeout } from 'timers/promises';
-import { platform } from 'os';
 import { fileURLToPath } from 'url';
+import { commandExitCode, installCleanup, jestPassthroughArgs, spawnJest, waitForHealthy } from './local-cluster.js';
+
+// SOLANA_RPC_PORT moves the validator off its default 8899 (the WebSocket port is always RPC + 1).
+const rpcPort = process.env.SOLANA_RPC_PORT;
+const port = parseInt(rpcPort || '8899', 10);
 
 const config = {
     // How long to wait for the validator's RPC to answer. A cold `solana-test-validator -r` on a
@@ -27,8 +31,10 @@ const config = {
                 import.meta.url,
             ),
         ),
+        ...(rpcPort ? ['--rpc-port', String(port)] : []),
     ],
-    rpcUrl: 'http://127.0.0.1:8899',
+    rpcUrl: `http://127.0.0.1:${port}`,
+    wsUrl: `ws://127.0.0.1:${port + 1}`,
 };
 
 let validatorProcess = null;
@@ -50,53 +56,10 @@ function startupError(message) {
 }
 
 async function checkSolanaCLI() {
-    try {
-        const checkProcess = spawn('solana', ['--version'], { stdio: 'pipe' });
-        const exitCode = await new Promise(resolve => {
-            checkProcess.on('close', resolve);
-        });
-
-        if (exitCode !== 0) {
-            throw new Error();
-        }
-    } catch (error) {
+    if ((await commandExitCode('solana-test-validator', ['--version'])) !== 0) {
         console.error('Solana CLI not found. Please install: https://docs.solana.com/cli/install-solana-cli-tools');
         process.exit(1);
     }
-}
-
-async function waitForValidator() {
-    console.log('Waiting for validator to be ready...');
-
-    const deadline = Date.now() + config.startupTimeoutMs;
-    while (Date.now() < deadline) {
-        if (validatorExit) {
-            throw startupError(`Validator exited during startup with ${validatorExit}`);
-        }
-
-        try {
-            // Target the local validator explicitly: without `--url` the CLI uses its config
-            // file, which may point at a live cluster and pass before the validator is up.
-            const checkProcess = spawn('solana', ['cluster-version', '--url', config.rpcUrl], {
-                stdio: 'pipe',
-            });
-            const exitCode = await new Promise(resolve => {
-                checkProcess.on('close', resolve);
-            });
-
-            if (exitCode === 0) {
-                console.log('Validator is ready!');
-                await setTimeout(2_000);
-                return;
-            }
-        } catch (error) {
-            // Continue waiting
-        }
-
-        await setTimeout(1000);
-    }
-
-    throw startupError(`Validator did not answer on ${config.rpcUrl} within ${config.startupTimeoutMs / 1000}s`);
 }
 
 async function runTestsWithValidator() {
@@ -118,52 +81,35 @@ async function runTestsWithValidator() {
         // Handle validator errors
         validatorProcess.on('error', error => {
             console.error('Failed to start validator:', error.message);
-            process.exit(1);
+            shutdown(1);
         });
 
-        await waitForValidator();
+        await waitForHealthy(config.rpcUrl, Math.ceil(config.startupTimeoutMs / 1000), {
+            assertAlive() {
+                if (validatorExit) throw new Error(`Validator exited during startup with ${validatorExit}`);
+            },
+        }).catch(error => {
+            throw startupError(error.message);
+        });
+        // getHealth turns "ok" a moment before the validator reliably serves its first airdrops and
+        // transactions, so let it settle rather than flake the first test.
+        await setTimeout(2_000);
 
         console.log('Running tests...');
-        const testProcess = spawn('jest', ['__tests__/integration'], {
-            stdio: 'inherit',
-            shell: platform() === 'win32', // Windows compatibility
-        });
-
-        const testExitCode = await new Promise(resolve => {
-            testProcess.on('close', resolve);
+        const testExitCode = await spawnJest(['-c', 'jest.integration.config.js', ...jestPassthroughArgs()], {
+            SOLANA_RPC_URL: config.rpcUrl,
+            SOLANA_WS_URL: config.wsUrl,
+            TEST_BACKEND: 'validator',
         });
 
         console.log(`Tests completed with exit code: ${testExitCode}`);
-        process.exit(testExitCode);
+        await shutdown(testExitCode);
     } catch (error) {
         console.error('Error:', error.message);
-        process.exit(1);
+        await shutdown(1);
     }
 }
 
-function cleanup() {
-    if (validatorProcess && !validatorProcess.killed && !validatorExit) {
-        console.log('Shutting down Solana test validator...');
-
-        // Graceful shutdown
-        validatorProcess.kill('SIGTERM');
-
-        // Force kill after 5 seconds
-        setTimeout(() => {
-            if (validatorProcess && !validatorProcess.killed) {
-                validatorProcess.kill('SIGKILL');
-            }
-        }, 5000);
-    }
-}
-
-process.on('exit', cleanup);
-process.on('SIGINT', cleanup);
-process.on('SIGTERM', cleanup);
-process.on('uncaughtException', error => {
-    console.error('Uncaught exception:', error);
-    cleanup();
-    process.exit(1);
-});
+const shutdown = installCleanup('Solana test validator', () => validatorProcess);
 
 runTestsWithValidator();

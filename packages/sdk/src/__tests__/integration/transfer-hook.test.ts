@@ -25,10 +25,13 @@ import {
 import { createTransferInstructions, createTransferTransaction } from '../../transfer/index.js';
 import { findExtraAccountMetaListPda, type ExtraAccountMeta } from '../../transfer/transfer-hook.js';
 import { decimalAmountToRaw } from '../../transaction-util.js';
+import { TEST_BACKEND } from './env.js';
 
 const DECIMALS = 6;
 
-describeSkipIf()('Transfer Hook Integration Tests', () => {
+// Validator leg only: test-with-validator.js loads the example hook program with --bpf-program,
+// and the program is not deployed on devnet, so surfpool cannot fork it.
+describeSkipIf(TEST_BACKEND === 'surfpool')('Transfer Hook Integration Tests', () => {
     let client: Client;
     let mintAuthority: TransactionSigner<string>;
     let payer: TransactionSigner<string>;
