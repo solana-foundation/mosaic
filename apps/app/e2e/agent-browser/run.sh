@@ -23,7 +23,8 @@
 #                               (default ~/.config/solana/mosaic-e2e-master.json)
 #                               All three resolve through keypairs.mjs, as the wallet bundles do.
 #   SOLANA_RPC_URL              RPC for pre-flight and chain.mjs (default public devnet); only
-#                               funded runs read balances
+#                               funded runs read balances. The app itself reads
+#                               NEXT_PUBLIC_SOLANA_DEVNET_RPC_URL at build time
 #   MIN_SOL_A / TOP_UP_A        refill A from master below MIN_SOL_A (0.3), by TOP_UP_A (0.5)
 #   HEADED=1                    show the browser windows instead of running headless
 #   KEEP_OPEN=1                 leave the sessions open afterwards for poking around, and keep
