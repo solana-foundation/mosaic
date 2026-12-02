@@ -2,14 +2,7 @@ import { Token } from '../issuance/index.js';
 import type { ConfidentialBalancesConfig } from '../issuance/create-mint.js';
 import type { Rpc, Address, SolanaRpcApi, TransactionSigner } from '@solana/kit';
 import type { FullTransaction } from '../transaction-util.js';
-import {
-    createNoopSigner,
-    pipe,
-    createTransactionMessage,
-    setTransactionMessageFeePayer,
-    setTransactionMessageLifetimeUsingBlockhash,
-    appendTransactionMessageInstructions,
-} from '@solana/kit';
+import { createNoopSigner } from '@solana/kit';
 import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
 import { Mode } from '@solana/token-acl-gate-sdk';
 import { ABL_PROGRAM_ID } from '../abl/utils.js';
@@ -18,6 +11,8 @@ import { getSetGatingProgramInstructions } from '../token-acl/set-gating-program
 import { getEnablePermissionlessThawInstructions } from '../token-acl/enable-permissionless-thaw.js';
 import { getCreateListInstructions } from '../abl/list.js';
 import { getSetExtraMetasInstructions } from '../abl/set-extra-metas.js';
+import { resolveFeePayerAndAuthority } from '../signers.js';
+import { buildFullTransaction } from '../build-transaction.js';
 
 /**
  * Creates a transaction to initialize a new custom token mint on Solana with user-selected extensions.
@@ -117,8 +112,10 @@ export const createCustomTokenInitTransaction = async (
     },
 ): Promise<FullTransaction> => {
     const mintSigner = typeof mint === 'string' ? createNoopSigner(mint) : mint;
-    const feePayerSigner = typeof feePayer === 'string' ? createNoopSigner(feePayer) : feePayer;
-    const mintAuthoritySigner = typeof mintAuthority === 'string' ? createNoopSigner(mintAuthority) : mintAuthority;
+    const { feePayerSigner, authoritySigner: mintAuthoritySigner } = resolveFeePayerAndAuthority(
+        feePayer,
+        mintAuthority,
+    );
     const mintAuthorityAddress = typeof mintAuthority === 'string' ? mintAuthority : mintAuthority.address;
 
     const useSrfc37 = options?.enableSrfc37 ?? false;
@@ -292,6 +289,8 @@ export const createCustomTokenInitTransaction = async (
     const instructions = await tokenBuilder.buildInstructions({
         rpc,
         decimals,
+        // The raw input, not mintAuthoritySigner: buildInstructions resolves a fee-payer-address
+        // authority itself, and must still see a distinct bare address to reject it under TokenMetadata.
         mintAuthority,
         // On the sRFC-37 path the freeze authority MUST be the mint authority: the
         // Token-ACL `create_config` instruction requires the mint's current freeze
@@ -305,13 +304,7 @@ export const createCustomTokenInitTransaction = async (
 
     // If SRFC-37 is not enabled, return a simple transaction (skip Token-ACL/ABL setup)
     if (!useSrfc37) {
-        const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
-        return pipe(
-            createTransactionMessage({ version: 0 }),
-            m => setTransactionMessageFeePayer(typeof feePayer === 'string' ? feePayer : feePayer.address, m),
-            m => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
-            m => appendTransactionMessageInstructions(instructions, m),
-        );
+        return buildFullTransaction(rpc, feePayerSigner, instructions);
     }
 
     // SRFC-37 setup: Create Token ACL configuration.
@@ -360,12 +353,5 @@ export const createCustomTokenInitTransaction = async (
     instructions.push(...createListInstructions);
     instructions.push(...setExtraMetasInstructions);
 
-    // Get latest blockhash for transaction
-    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
-    return pipe(
-        createTransactionMessage({ version: 0 }),
-        m => setTransactionMessageFeePayer(typeof feePayer === 'string' ? feePayer : feePayer.address, m),
-        m => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
-        m => appendTransactionMessageInstructions(instructions, m),
-    );
+    return buildFullTransaction(rpc, feePayerSigner, instructions);
 };

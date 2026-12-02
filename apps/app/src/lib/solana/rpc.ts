@@ -11,7 +11,7 @@ import {
 import { TOKEN_2022_PROGRAM_ADDRESS, decodeMint } from '@solana-program/token-2022';
 import { fetchEncodedAccount } from '@solana/accounts';
 import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
-import { getBuiltinClusterUrl, getConfiguredNetwork } from '@/lib/solana/network';
+import { BUILTIN_CLUSTERS, getConfiguredNetwork, getEnvRpcUrl } from './network';
 
 /**
  * Default commitment level for transactions.
@@ -49,12 +49,12 @@ export interface TokenAuthorities {
 }
 
 /**
- * Resolves the RPC URL for an operation. The first non-empty value wins:
- * 1. `overrideUrl`, normally the connector's selected cluster URL;
- * 2. NEXT_PUBLIC_SOLANA_RPC_URL, which serves the configured network
- *    (next.config.js refuses a URL that serves another public cluster);
- * 3. the public endpoint of the configured network (NEXT_PUBLIC_SOLANA_NETWORK,
- *    Devnet by default).
+ * Gets the Solana RPC URL: the override when given, else the endpoint of the
+ * network the app boots into (`getConfiguredNetwork()`: NEXT_PUBLIC_SOLANA_NETWORK,
+ * else Devnet), which is that network's env RPC variable or its public
+ * endpoint. Callers pass the selected cluster's URL as the override; the
+ * fallback follows the configured network so that reads made before the
+ * connector has a cluster go to the same network the app booted into.
  *
  * @param overrideUrl - Optional RPC URL to override the default behavior
  * @returns RPC URL string
@@ -63,7 +63,9 @@ export function getRpcUrl(overrideUrl?: string): string {
     if (overrideUrl) {
         return overrideUrl;
     }
-    return process.env.NEXT_PUBLIC_SOLANA_RPC_URL || getBuiltinClusterUrl(getConfiguredNetwork());
+    const network = getConfiguredNetwork();
+    const builtin = BUILTIN_CLUSTERS.find(cluster => cluster.name === network);
+    return getEnvRpcUrl(network) || builtin?.url || 'https://api.devnet.solana.com';
 }
 
 /**
@@ -102,7 +104,7 @@ export function getWsUrl(rpcUrl: string): string {
 
 /**
  * Creates a Solana RPC client
- * @param rpcUrl - Optional RPC URL, resolved by getRpcUrl
+ * @param rpcUrl - Optional RPC URL, defaults to the configured network's endpoint (see getRpcUrl)
  * @returns RPC client instance
  */
 export function createRpcClient(rpcUrl?: string): Rpc<SolanaRpcApi> {
@@ -112,7 +114,7 @@ export function createRpcClient(rpcUrl?: string): Rpc<SolanaRpcApi> {
 
 /**
  * Creates a Solana RPC subscriptions client
- * @param rpcUrl - Optional RPC URL, resolved by getRpcUrl
+ * @param rpcUrl - Optional RPC URL, defaults to the configured network's endpoint (see getRpcUrl)
  * @returns RPC subscriptions client instance
  */
 export function createRpcSubscriptions(rpcUrl?: string): RpcSubscriptions<SolanaRpcSubscriptionsApi> {
