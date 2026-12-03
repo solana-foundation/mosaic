@@ -1,23 +1,21 @@
 import type { Client } from './setup.js';
 import {
-    AccountRole,
     address,
     appendTransactionMessageInstructions,
     createTransactionMessage,
     pipe,
     setTransactionMessageFeePayerSigner,
     setTransactionMessageLifetimeUsingBlockhash,
-    type AccountSignerMeta,
     type Address,
-    type Instruction,
     type TransactionSigner,
 } from '@solana/kit';
-import { getTransferSolInstruction, SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
+import { getTransferSolInstruction } from '@solana-program/system';
 import {
-    encodeExtraAccountMetas,
     findExtraAccountMetaListPda,
+    getDefaultInitializeExtraAccountMetaListInstructionAsync,
+    getExtraAccountMetasEncoder,
     type ExtraAccountMeta,
-} from '../../transfer/transfer-hook.js';
+} from '@solana-program/token-2022';
 import type { FullTransaction } from '../../transaction-util.js';
 
 /**
@@ -29,9 +27,6 @@ import type { FullTransaction } from '../../transaction-util.js';
  * declared signer/writable flags.
  */
 export const TRANSFER_HOOK_EXAMPLE_PROGRAM_ID = address('FpkgZNfydbXDX7mXAjZCHwKngPnkSJkJAkkSd7Ffmw3t');
-
-/** `spl-transfer-hook-interface:initialize-extra-account-metas` discriminator. */
-const INITIALIZE_EXTRA_ACCOUNT_META_LIST_DISCRIMINATOR = [43, 34, 13, 49, 167, 88, 235, 235];
 
 /** Literal account that the hook declares; also the program of an `AccountPda` extra below. */
 export const FIXED_EXTRA = address('SysvarRent111111111111111111111111111111111');
@@ -87,8 +82,9 @@ export const EXTRA_METAS: ExtraAccountMeta[] = [
 ];
 
 /**
- * Builds the example hook's `InitializeExtraAccountMetaList`. The example program only allocates
- * and assigns the validation account, so it is funded for rent first in the same transaction.
+ * Builds the interface's `InitializeExtraAccountMetaList` for the example hook. The example
+ * program only allocates and assigns the validation account, so it is funded for rent first in
+ * the same transaction.
  */
 export async function initializeExtraAccountMetasTransaction(
     client: Client,
@@ -101,26 +97,16 @@ export async function initializeExtraAccountMetasTransaction(
         { mint },
         { programAddress: TRANSFER_HOOK_EXAMPLE_PROGRAM_ID },
     );
-    const encodedMetas = encodeExtraAccountMetas(metas);
-    // TLV header (8-byte type + 4-byte length) around the u32 count + packed metas.
-    const space = 8 + 4 + encodedMetas.length;
+    // The account data: TLV header (8-byte type + 4-byte length), then the u32 count and packed metas.
+    const space = getExtraAccountMetasEncoder().encode(metas).length;
     const rent = await client.rpc.getMinimumBalanceForRentExemption(BigInt(space)).send();
 
-    const authorityMeta: AccountSignerMeta = {
-        address: mintAuthority.address,
-        role: AccountRole.READONLY_SIGNER,
-        signer: mintAuthority,
-    };
-    const initialize: Instruction = {
-        programAddress: TRANSFER_HOOK_EXAMPLE_PROGRAM_ID,
-        accounts: [
-            { address: validationAccount, role: AccountRole.WRITABLE },
-            { address: mint, role: AccountRole.READONLY },
-            authorityMeta,
-            { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
-        ],
-        data: new Uint8Array([...INITIALIZE_EXTRA_ACCOUNT_META_LIST_DISCRIMINATOR, ...encodedMetas]),
-    };
+    const initialize = await getDefaultInitializeExtraAccountMetaListInstructionAsync({
+        mint,
+        authority: mintAuthority,
+        extraAccountMetas: metas,
+        transferHookProgram: TRANSFER_HOOK_EXAMPLE_PROGRAM_ID,
+    });
     const { value: latestBlockhash } = await client.rpc.getLatestBlockhash().send();
     return pipe(
         createTransactionMessage({ version: 0 }),

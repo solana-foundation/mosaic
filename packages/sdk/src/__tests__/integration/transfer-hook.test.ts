@@ -23,7 +23,7 @@ import {
     createUpdateTransferHookTransaction,
 } from '../../management/index.js';
 import { createTransferInstructions, createTransferTransaction } from '../../transfer/index.js';
-import { findExtraAccountMetaListPda, type ExtraAccountMeta } from '../../transfer/transfer-hook.js';
+import { findExtraAccountMetaListPda, type ExtraAccountMeta } from '@solana-program/token-2022';
 import { decimalAmountToRaw } from '../../transaction-util.js';
 import { TEST_BACKEND } from './env.js';
 

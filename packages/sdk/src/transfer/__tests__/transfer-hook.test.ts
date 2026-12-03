@@ -9,21 +9,14 @@ import {
 } from '@solana/kit';
 import {
     findAssociatedTokenPda,
+    findExtraAccountMetaListPda,
+    getExtraAccountMetasEncoder,
     getTransferCheckedInstruction,
     TOKEN_2022_PROGRAM_ADDRESS,
+    type ExtraAccountMeta,
 } from '@solana-program/token-2022';
 import { createMockSigner } from '../../__tests__/test-utils.js';
-import {
-    EXECUTE_INSTRUCTION_DISCRIMINATOR,
-    decodeExtraAccountMetaList,
-    deEscalateAccountMeta,
-    encodeExtraAccountMetas,
-    findExtraAccountMetaListPda,
-    getTransferHookProgramId,
-    resolveExtraAccountMetasForExecute,
-    withTransferHookAccounts,
-    type ExtraAccountMeta,
-} from '../transfer-hook.js';
+import { getTransferHookProgramId, resolveTransferHookAccounts, withTransferHookAccounts } from '../transfer-hook.js';
 import { createTransferInstructions } from '../index.js';
 
 const HOOK = 'FpkgZNfydbXDX7mXAjZCHwKngPnkSJkJAkkSd7Ffmw3t' as Address;
@@ -66,15 +59,16 @@ function mockRpc(accounts: Record<string, Stored>) {
     return { rpc: rpc as unknown as Rpc<SolanaRpcApi>, calls };
 }
 
+/** `spl-transfer-hook-interface:execute` discriminator, the TLV type of the metas list. */
+const EXECUTE_DISCRIMINATOR = [105, 37, 101, 197, 75, 251, 102, 26];
+
 /** Validation account data: one TLV entry of type Execute holding the encoded metas. */
-function validationData(metas: ExtraAccountMeta[], prefix: Uint8Array = new Uint8Array()): Uint8Array {
-    const value = encodeExtraAccountMetas(metas);
-    const out = new Uint8Array(prefix.length + 12 + value.length);
-    out.set(prefix, 0);
-    out.set(EXECUTE_INSTRUCTION_DISCRIMINATOR, prefix.length);
-    new DataView(out.buffer).setUint32(prefix.length + 8, value.length, true);
-    out.set(value, prefix.length + 12);
-    return out;
+function validationData(metas: ExtraAccountMeta[]): Uint8Array {
+    // The encoder writes a zeroed 12-byte TLV header before the u32 count and packed metas.
+    const data = new Uint8Array(getExtraAccountMetasEncoder().encode(metas));
+    data.set(EXECUTE_DISCRIMINATOR, 0);
+    new DataView(data.buffer).setUint32(8, data.length - 12, true);
+    return data;
 }
 
 /** A token account's data with `owner` at bytes 32..64. */
@@ -123,132 +117,7 @@ const ALL_KINDS: ExtraAccountMeta[] = [
     },
 ];
 
-describe('extra account meta codec', () => {
-    test('round-trips every address config kind', () => {
-        expect(decodeExtraAccountMetaList(validationData(ALL_KINDS))).toEqual(ALL_KINDS);
-    });
-
-    test('decodes PubkeyData read from the instruction data', () => {
-        const metas: ExtraAccountMeta[] = [
-            {
-                config: { __kind: 'PubkeyData', pubkeyData: { __kind: 'InstructionData', index: 4 } },
-                isSigner: false,
-                isWritable: false,
-            },
-        ];
-        expect(decodeExtraAccountMetaList(validationData(metas))).toEqual(metas);
-    });
-
-    test('skips TLV entries of other types before the Execute entry', () => {
-        const other = new Uint8Array(12 + 3);
-        other.set([1, 2, 3, 4, 5, 6, 7, 8], 0);
-        new DataView(other.buffer).setUint32(8, 3, true);
-        expect(decodeExtraAccountMetaList(validationData(ALL_KINDS, other))).toEqual(ALL_KINDS);
-    });
-
-    test('rejects data with no Execute entry', () => {
-        expect(() => decodeExtraAccountMetaList(new Uint8Array(32))).toThrow('no Execute entry');
-    });
-
-    test('rejects an unknown address config discriminator', () => {
-        const data = validationData([ALL_KINDS[0]]);
-        data[16] = 3;
-        expect(() => decodeExtraAccountMetaList(data)).toThrow('unknown extra account meta discriminator 3');
-    });
-
-    test('rejects a seed config longer than 32 bytes', () => {
-        const meta: ExtraAccountMeta = {
-            config: { __kind: 'ProgramPda', seeds: [{ __kind: 'Literal', bytes: new Uint8Array(31) }] },
-            isSigner: false,
-            isWritable: false,
-        };
-        expect(() => encodeExtraAccountMetas([meta])).toThrow('over the 32-byte limit');
-    });
-
-    test.each<[string, ExtraAccountMeta['config'], string]>([
-        [
-            'an account-data seed offset past 255',
-            { __kind: 'ProgramPda', seeds: [{ __kind: 'AccountData', accountIndex: 0, dataIndex: 256, length: 32 }] },
-            'account-data seed dataIndex must be an integer in 0..255, got 256',
-        ],
-        [
-            'a fractional instruction-data seed length',
-            { __kind: 'ProgramPda', seeds: [{ __kind: 'InstructionData', index: 8, length: 1.5 }] },
-            'instruction-data seed length must be an integer in 0..255, got 1.5',
-        ],
-        [
-            'a negative account-key seed index',
-            { __kind: 'ProgramPda', seeds: [{ __kind: 'AccountKey', index: -1 }] },
-            'account-key seed index must be an integer in 0..255, got -1',
-        ],
-        [
-            'a negative pubkey-data instruction offset',
-            { __kind: 'PubkeyData', pubkeyData: { __kind: 'InstructionData', index: -1 } },
-            'pubkey data index must be an integer in 0..255, got -1',
-        ],
-        [
-            'a pubkey-data account offset past 255',
-            { __kind: 'PubkeyData', pubkeyData: { __kind: 'AccountData', accountIndex: 0, dataIndex: 300 } },
-            'pubkey data dataIndex must be an integer in 0..255, got 300',
-        ],
-        [
-            'a negative AccountPda program index',
-            { __kind: 'AccountPda', accountIndex: -1, seeds: [] },
-            'PDA program accountIndex must be an integer in 0..255, got -1',
-        ],
-    ])('rejects %s instead of wrapping it', (_, config, message) => {
-        const meta: ExtraAccountMeta = { config, isSigner: false, isWritable: false };
-        expect(() => encodeExtraAccountMetas([meta])).toThrow(message);
-    });
-
-    // Offsets into the encoded list: a 4-byte count, then the discriminator, so address config starts at 5.
-    test.each<[string, ExtraAccountMeta['config'], number[]]>([
-        [
-            'instruction-data seed index and length',
-            { __kind: 'ProgramPda', seeds: [{ __kind: 'InstructionData', index: 255, length: 255 }] },
-            [6, 7],
-        ],
-        ['account-key seed index', { __kind: 'ProgramPda', seeds: [{ __kind: 'AccountKey', index: 255 }] }, [6]],
-        [
-            'account-data seed accountIndex, dataIndex and length',
-            {
-                __kind: 'ProgramPda',
-                seeds: [{ __kind: 'AccountData', accountIndex: 255, dataIndex: 255, length: 255 }],
-            },
-            [6, 7, 8],
-        ],
-        [
-            'pubkey-data instruction offset',
-            { __kind: 'PubkeyData', pubkeyData: { __kind: 'InstructionData', index: 255 } },
-            [6],
-        ],
-        [
-            'pubkey-data account accountIndex and dataIndex',
-            { __kind: 'PubkeyData', pubkeyData: { __kind: 'AccountData', accountIndex: 255, dataIndex: 255 } },
-            [6, 7],
-        ],
-        // The discriminator is 128 + accountIndex, so the largest index that still fits a byte is 127.
-        ['the largest AccountPda program index (127)', { __kind: 'AccountPda', accountIndex: 127, seeds: [] }, [4]],
-    ])('encodes the upper bound of %s as 0xff', (_, config, positions) => {
-        const bytes = encodeExtraAccountMetas([{ config, isSigner: false, isWritable: false }]);
-        for (const position of positions) expect(bytes[position]).toBe(0xff);
-    });
-
-    test('encodes a literal seed filling the whole 32-byte address config, and rejects one byte more', () => {
-        // Address config is 32 bytes: 1 kind byte + 1 length byte + 30 literal bytes.
-        const literal = (length: number): ExtraAccountMeta => ({
-            config: { __kind: 'ProgramPda', seeds: [{ __kind: 'Literal', bytes: new Uint8Array(length).fill(0xff) }] },
-            isSigner: false,
-            isWritable: false,
-        });
-        const bytes = encodeExtraAccountMetas([literal(30)]);
-        expect(bytes[6]).toBe(30);
-        expect(bytes.slice(7, 37).every(byte => byte === 0xff)).toBe(true);
-        expect(() => encodeExtraAccountMetas([literal(31)])).toThrow('over the 32-byte limit');
-    });
-});
-
-describe('resolveExtraAccountMetasForExecute', () => {
+describe('resolveTransferHookAccounts', () => {
     async function validationAccount() {
         const [pda] = await findExtraAccountMetaListPda({ mint: MINT }, { programAddress: HOOK });
         return pda;
@@ -263,7 +132,7 @@ describe('resolveExtraAccountMetasForExecute', () => {
             [DESTINATION]: { owner: TOKEN_2022_PROGRAM_ADDRESS, base64: tokenAccountData(destinationOwner) },
         });
 
-        const metas = await resolveExtraAccountMetasForExecute({
+        const metas = await resolveTransferHookAccounts({
             rpc,
             transferHookProgramAddress: HOOK,
             source: SOURCE,
@@ -294,33 +163,9 @@ describe('resolveExtraAccountMetasForExecute', () => {
             { address: HOOK, role: AccountRole.READONLY },
             { address: validation, role: AccountRole.READONLY },
         ]);
-        // Reads at `confirmed`, each account once.
-        expect(calls.map(c => c.address)).toEqual([validation, SOURCE, DESTINATION]);
+        // Every read, including the ones token-2022's resolver makes, is at `confirmed`.
+        expect(new Set(calls.map(c => c.address))).toEqual(new Set([validation, SOURCE, DESTINATION]));
         expect(calls.every(c => c.commitment === 'confirmed')).toBe(true);
-    });
-
-    test('resolves PubkeyData from the Execute instruction data', async () => {
-        const validation = await validationAccount();
-        const metas: ExtraAccountMeta[] = [
-            {
-                // Bytes 8..16 are the amount; reading 32 bytes from index 0 overruns 16 bytes of data.
-                config: { __kind: 'PubkeyData', pubkeyData: { __kind: 'InstructionData', index: 0 } },
-                isSigner: false,
-                isWritable: false,
-            },
-        ];
-        const { rpc } = mockRpc({ [validation]: { owner: HOOK, base64: validationData(metas) } });
-        await expect(
-            resolveExtraAccountMetasForExecute({
-                rpc,
-                transferHookProgramAddress: HOOK,
-                source: SOURCE,
-                mint: MINT,
-                destination: DESTINATION,
-                owner: OWNER,
-                amount: 1n,
-            }),
-        ).rejects.toThrow('pubkey data runs past the end of the instruction data');
     });
 
     test('de-escalates an extra that repeats a base account', async () => {
@@ -331,7 +176,7 @@ describe('resolveExtraAccountMetasForExecute', () => {
             { config: { __kind: 'Literal', address: OTHER }, isSigner: false, isWritable: true },
         ];
         const { rpc } = mockRpc({ [validation]: { owner: HOOK, base64: validationData(metas) } });
-        const resolved = await resolveExtraAccountMetasForExecute({
+        const resolved = await resolveTransferHookAccounts({
             rpc,
             transferHookProgramAddress: HOOK,
             source: SOURCE,
@@ -350,7 +195,7 @@ describe('resolveExtraAccountMetasForExecute', () => {
     test('throws when the validation account is not initialized', async () => {
         const { rpc } = mockRpc({});
         await expect(
-            resolveExtraAccountMetasForExecute({
+            resolveTransferHookAccounts({
                 rpc,
                 transferHookProgramAddress: HOOK,
                 source: SOURCE,
@@ -360,61 +205,6 @@ describe('resolveExtraAccountMetasForExecute', () => {
                 amount: 1n,
             }),
         ).rejects.toThrow('extra account metas account');
-    });
-
-    test('throws when an account-data seed reads a missing account', async () => {
-        const validation = await validationAccount();
-        const { rpc } = mockRpc({ [validation]: { owner: HOOK, base64: validationData([ALL_KINDS[3]]) } });
-        await expect(
-            resolveExtraAccountMetasForExecute({
-                rpc,
-                transferHookProgramAddress: HOOK,
-                source: SOURCE,
-                mint: MINT,
-                destination: DESTINATION,
-                owner: OWNER,
-                amount: 1n,
-            }),
-        ).rejects.toThrow(`reads account ${SOURCE}, which does not exist`);
-    });
-
-    test('rejects a seed that references an account past the resolved ones', async () => {
-        const validation = await validationAccount();
-        const metas: ExtraAccountMeta[] = [
-            {
-                config: { __kind: 'ProgramPda', seeds: [{ __kind: 'AccountKey', index: 5 }] },
-                isSigner: false,
-                isWritable: false,
-            },
-        ];
-        const { rpc } = mockRpc({ [validation]: { owner: HOOK, base64: validationData(metas) } });
-        await expect(
-            resolveExtraAccountMetasForExecute({
-                rpc,
-                transferHookProgramAddress: HOOK,
-                source: SOURCE,
-                mint: MINT,
-                destination: DESTINATION,
-                owner: OWNER,
-                amount: 1n,
-            }),
-        ).rejects.toThrow('account index 5');
-    });
-});
-
-describe('deEscalateAccountMeta', () => {
-    test('leaves an address not seen before untouched', () => {
-        const meta = { address: OTHER, role: AccountRole.WRITABLE_SIGNER };
-        expect(deEscalateAccountMeta(meta, [])).toBe(meta);
-    });
-
-    test('caps the role at the highest existing role of the address', () => {
-        expect(
-            deEscalateAccountMeta({ address: OTHER, role: AccountRole.WRITABLE_SIGNER }, [
-                { address: OTHER, role: AccountRole.READONLY },
-                { address: OTHER, role: AccountRole.READONLY_SIGNER },
-            ]),
-        ).toEqual({ address: OTHER, role: AccountRole.READONLY_SIGNER });
     });
 });
 

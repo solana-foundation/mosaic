@@ -1,7 +1,11 @@
 import type { Rpc, SolanaRpcApi, Instruction } from '@solana/kit';
 import { AccountRole, address } from '@solana/kit';
 import { createMockRpc, createMockSigner, seedMintDetails, seedTokenAccount } from '../../__tests__/test-utils.js';
-import { Token2022Instruction, identifyToken2022Instruction } from '@solana-program/token-2022';
+import {
+    Token2022Instruction,
+    findExtraAccountMetaListPda,
+    identifyToken2022Instruction,
+} from '@solana-program/token-2022';
 import {
     createBurnLockTransaction,
     createCancelBurnLockTransaction,
@@ -11,7 +15,6 @@ import {
     createSettleMintLockTransaction,
 } from '../lock-ops.js';
 import { deriveLockAccountAddress } from '../lock-address.js';
-import { EXECUTE_INSTRUCTION_DISCRIMINATOR, findExtraAccountMetaListPda } from '../../transfer/transfer-hook.js';
 
 const MINT = address('HA3KcFsXNjRJsRZq1P1Y8qPAeSZnZsFyauCDEsSSGqTj');
 const HOLDER = address('FA4EafWTpd3WEpB5hzsMjPwWnFBzjN25nKHsStgxBpiT');
@@ -90,7 +93,7 @@ describe('mmf lock ops', () => {
         // A validation account declaring no extra accounts: Execute TLV entry with a zero count.
         const [validation] = await findExtraAccountMetaListPda({ mint: MINT }, { programAddress: hookProgram });
         const data = new Uint8Array(16);
-        data.set(EXECUTE_INSTRUCTION_DISCRIMINATOR, 0);
+        data.set([105, 37, 101, 197, 75, 251, 102, 26], 0); // Execute discriminator
         data[8] = 4;
         (rpc as any).__registry.accountInfoRegistry.set(validation, {
             owner: hookProgram,

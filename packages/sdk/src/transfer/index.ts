@@ -27,21 +27,10 @@ import { getThawPermissionlessInstructions } from '../token-acl/index.js';
 import { getTransferHookProgramId, withTransferHookAccounts } from './transfer-hook.js';
 
 export {
-    EXECUTE_INSTRUCTION_DISCRIMINATOR,
-    EXTRA_ACCOUNT_METAS_SEED,
-    decodeExtraAccountMetaList,
-    deEscalateAccountMeta,
-    encodeExtraAccountMeta,
-    encodeExtraAccountMetas,
-    findExtraAccountMetaListPda,
     getTransferHookProgramId,
-    resolveExtraAccountMetasForExecute,
+    resolveTransferHookAccounts,
     withTransferHookAccounts,
-    type ExtraAccountMeta,
-    type ExtraAccountMetaConfig,
-    type ExtraAccountMetaPubkeyData,
-    type ExtraAccountMetaSeed,
-    type ResolveExtraAccountMetasForExecuteInput,
+    type ResolveTransferHookAccountsInput,
 } from './transfer-hook.js';
 
 /**
