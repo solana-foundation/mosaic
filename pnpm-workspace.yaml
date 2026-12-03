@@ -13,8 +13,10 @@ onlyBuiltDependencies: []
 # script is only a fallback: esbuild (via tsx) and unrs-resolver (via
 # eslint-config-next) load their native binary from a platform optional dependency;
 # bufferutil and utf-8-validate (via rpc-websockets) load bundled prebuilds, and
-# ws falls back to plain JS without them.
+# ws falls back to plain JS without them. agent-browser ships every platform's
+# native binary in its tarball; its postinstall only re-downloads a missing one.
 ignoredBuiltDependencies:
+  - agent-browser
   - bufferutil
   - esbuild
   - unrs-resolver
