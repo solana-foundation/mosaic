@@ -1,6 +1,7 @@
-import type { Address, Instruction, KeyPairSigner, Rpc, SolanaRpcApi } from '@solana/kit';
+import type { Address, Instruction, KeyPairSigner, Rpc, SolanaRpcApi, TransactionSigner } from '@solana/kit';
 import {
     assertIsFullySignedTransaction,
+    createNoopSigner,
     generateKeyPairSigner,
     getSignersFromTransactionMessage,
     isTransactionSigner,
@@ -83,7 +84,7 @@ describe('createUpdateMetadataTransaction', () => {
 
     const build = (
         updates: MetadataFieldUpdate[],
-        signers: { authority?: KeyPairSigner; payer?: KeyPairSigner } = {},
+        signers: { authority?: KeyPairSigner; payer?: TransactionSigner } = {},
     ) =>
         createUpdateMetadataTransaction(rpc, {
             mint: mint.address,
@@ -153,6 +154,21 @@ describe('createUpdateMetadataTransaction', () => {
         const tx = await build([{ field: 'uri', value: ORIGINAL.uri + 'x'.repeat(200) }], { payer: updateAuthority });
 
         expect(isTransfer(tx.instructions[0])).toBe(true);
+        const signed = await signTransactionMessageWithSigners(tx);
+        expect(() => assertIsFullySignedTransaction(signed)).not.toThrow();
+        expect(Object.keys(signed.signatures)).toEqual([updateAuthority.address]);
+    });
+
+    // Kit refuses to sign a message with two distinct signer objects for one address, so a no-op
+    // fee payer for the authority's key must resolve to the authority's signer everywhere,
+    // including as the source of the rent top-up.
+    test('a no-op fee payer for the authority key resolves to the authority signer', async () => {
+        const tx = await build([{ field: 'uri', value: ORIGINAL.uri + 'x'.repeat(200) }], {
+            payer: createNoopSigner(updateAuthority.address),
+        });
+
+        expect(isTransfer(tx.instructions[0])).toBe(true);
+        expect(tx.feePayer).toBe(updateAuthority);
         const signed = await signTransactionMessageWithSigners(tx);
         expect(() => assertIsFullySignedTransaction(signed)).not.toThrow();
         expect(Object.keys(signed.signatures)).toEqual([updateAuthority.address]);

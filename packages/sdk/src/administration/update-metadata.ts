@@ -4,11 +4,6 @@ import {
     type Rpc,
     type SolanaRpcApi,
     type TransactionSigner,
-    pipe,
-    createTransactionMessage,
-    setTransactionMessageFeePayerSigner,
-    setTransactionMessageLifetimeUsingBlockhash,
-    appendTransactionMessageInstructions,
     isSome,
 } from '@solana/kit';
 import {
@@ -19,6 +14,8 @@ import {
 } from '@solana-program/token-2022';
 import { getTransferSolInstruction } from '@solana-program/system';
 import type { FullTransaction } from '../transaction-util.js';
+import { resolveFeePayerAndAuthority } from '../signers.js';
+import { buildFullTransaction } from '../build-transaction.js';
 
 export type MetadataField = 'name' | 'symbol' | 'uri';
 
@@ -100,27 +97,21 @@ export const createUpdateMetadataTransaction = async (
         current[field] = value;
     }
 
+    const { feePayerSigner, authoritySigner } = resolveFeePayerAndAuthority(feePayer, updateAuthority);
     const instructions: Instruction[] = [];
     const rentExempt = await rpc.getMinimumBalanceForRentExemption(newSpace).send();
     const topUp = BigInt(rentExempt) - BigInt(account.lamports);
     if (topUp > 0n) {
-        instructions.push(getTransferSolInstruction({ source: feePayer, destination: mint, amount: topUp }));
+        instructions.push(getTransferSolInstruction({ source: feePayerSigner, destination: mint, amount: topUp }));
     }
     for (const { field, value } of updates) {
         instructions.push(
             getUpdateTokenMetadataFieldInstruction(
-                { metadata: mint, updateAuthority, field: FIELD_ARGS[field], value },
+                { metadata: mint, updateAuthority: authoritySigner, field: FIELD_ARGS[field], value },
                 { programAddress: TOKEN_2022_PROGRAM_ADDRESS },
             ),
         );
     }
 
-    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
-
-    return pipe(
-        createTransactionMessage({ version: 0 }),
-        m => setTransactionMessageFeePayerSigner(feePayer, m),
-        m => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
-        m => appendTransactionMessageInstructions(instructions, m),
-    ) as FullTransaction;
+    return buildFullTransaction(rpc, feePayerSigner, instructions);
 };

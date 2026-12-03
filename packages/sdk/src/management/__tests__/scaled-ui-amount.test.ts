@@ -1,6 +1,7 @@
 import type { KeyPairSigner, Rpc, SolanaRpcApi } from '@solana/kit';
 import {
     assertIsFullySignedTransaction,
+    createNoopSigner,
     generateKeyPairSigner,
     getSignersFromTransactionMessage,
     isTransactionSigner,
@@ -82,6 +83,17 @@ describe('createUpdateScaledUiMultiplierTransaction', () => {
     test('a single wallet acting as authority and fee payer signs once', async () => {
         const tx = await build({ feePayer: authority });
 
+        const signed = await signTransactionMessageWithSigners(tx);
+        expect(() => assertIsFullySignedTransaction(signed)).not.toThrow();
+        expect(Object.keys(signed.signatures)).toEqual([authority.address]);
+    });
+
+    // Kit refuses to sign a message with two distinct signer objects for one address, so a no-op
+    // fee payer for the authority's key must resolve to the authority's signer.
+    test('a no-op fee payer for the authority key resolves to the authority signer', async () => {
+        const tx = await build({ feePayer: createNoopSigner(authority.address) });
+
+        expect(tx.feePayer).toBe(authority);
         const signed = await signTransactionMessageWithSigners(tx);
         expect(() => assertIsFullySignedTransaction(signed)).not.toThrow();
         expect(Object.keys(signed.signatures)).toEqual([authority.address]);

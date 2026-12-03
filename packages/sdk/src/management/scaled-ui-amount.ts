@@ -1,16 +1,8 @@
-import {
-    type Address,
-    type Rpc,
-    type SolanaRpcApi,
-    type TransactionSigner,
-    pipe,
-    createTransactionMessage,
-    setTransactionMessageFeePayerSigner,
-    setTransactionMessageLifetimeUsingBlockhash,
-    appendTransactionMessageInstructions,
-} from '@solana/kit';
+import type { Address, Rpc, SolanaRpcApi, TransactionSigner } from '@solana/kit';
 import { getUpdateMultiplierScaledUiMintInstruction, TOKEN_2022_PROGRAM_ADDRESS } from '@solana-program/token-2022';
 import type { FullTransaction } from '../transaction-util.js';
+import { resolveFeePayerAndAuthority } from '../signers.js';
+import { buildFullTransaction } from '../build-transaction.js';
 
 export interface UpdateScaledUiMultiplierOptions {
     mint: Address;
@@ -46,23 +38,17 @@ export const createUpdateScaledUiMultiplierTransaction = async (
         throw new Error('Effective timestamp must be a whole number of seconds, 0 or greater');
     }
     const timestamp = BigInt(effectiveTimestamp);
+    const { feePayerSigner, authoritySigner } = resolveFeePayerAndAuthority(feePayer, authority);
 
     const instruction = getUpdateMultiplierScaledUiMintInstruction(
         {
             mint,
-            authority,
+            authority: authoritySigner,
             multiplier,
             effectiveTimestamp: timestamp,
         },
         { programAddress: TOKEN_2022_PROGRAM_ADDRESS },
     );
 
-    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
-
-    return pipe(
-        createTransactionMessage({ version: 0 }),
-        m => setTransactionMessageFeePayerSigner(feePayer, m),
-        m => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
-        m => appendTransactionMessageInstructions([instruction], m),
-    ) as FullTransaction;
+    return buildFullTransaction(rpc, feePayerSigner, [instruction]);
 };
