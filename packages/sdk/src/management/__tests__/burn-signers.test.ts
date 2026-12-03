@@ -28,6 +28,7 @@ function mockBurnDependencies(configuredBurnAuthority: Address | null): void {
             usesTokenAcl: false,
             programAddress: TOKEN_2022_PROGRAM_ADDRESS,
         }),
+        mintHasConfidentialMintBurnExtension: jest.fn().mockReturnValue(false),
     }));
     jest.doMock('../permissioned-burn.js', () => ({
         getPermissionedBurnAuthority: jest.fn().mockResolvedValue(configuredBurnAuthority),
