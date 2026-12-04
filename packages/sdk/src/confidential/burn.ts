@@ -175,14 +175,14 @@ export async function createConfidentialBurnInstructionPlan(input: {
  * finalizing prior confidential burns on the supply side. Signed by the mint
  * authority. No proof is required.
  *
- * ⚠️ **On its own, this desynchronizes the mint's two supply representations, and
- * the next confidential mint will fail.** `ApplyPendingBurn` advances the ElGamal
- * `confidentialSupply` but cannot re-encrypt the AES `decryptableSupply`. A
- * confidential mint's equality proof is built from the AES form and checked
- * against the ElGamal one, so once they drift the proof is **rejected on-chain**.
+ * `ApplyPendingBurn` advances the ElGamal `confidentialSupply` but cannot
+ * re-encrypt the AES `decryptableSupply` cache, so the cache falls behind by the
+ * applied burn. Upstream's proof builders reconcile that drift on their own
+ * (cache minus applied burns), but only while the burns applied since the cache
+ * was last written fit in 32 bits.
  *
- * Pass {@link resyncSupply} to get both halves in one ordered plan — the
- * recommended form, since it makes the re-sync impossible to forget:
+ * Pass {@link resyncSupply} to refresh the cache in the same ordered plan, which
+ * keeps that difference at zero:
  *
  * ```ts
  * const applyBurn = await createApplyConfidentialPendingBurnInstructionPlan({
@@ -194,10 +194,16 @@ export async function createConfidentialBurnInstructionPlan(input: {
  * await step(applyBurn);
  * ```
  *
- * Omitting it returns the bare `ApplyPendingBurn` as a `singleInstructionPlan`,
- * in which case the caller **must** itself follow up with
- * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan} before
- * the next confidential mint.
+ * Omitting it returns the bare `ApplyPendingBurn` as a `singleInstructionPlan`.
+ * The cache then stays stale until
+ * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan} runs,
+ * which is fine for small burns but stops mints and supply reads once the
+ * unrefreshed burns exceed 32 bits.
+ *
+ * `rawSupply` is asserted, not verified, and the refresh cannot be bound to the
+ * supply it was computed from: run supply-changing operations for one mint one
+ * at a time (see the warning on
+ * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan}).
  */
 export async function createApplyConfidentialPendingBurnInstructionPlan(input: {
     rpc: Rpc<SolanaRpcApi>;
@@ -206,11 +212,10 @@ export async function createApplyConfidentialPendingBurnInstructionPlan(input: {
     /** The mint authority. A bare address becomes a no-op signer. */
     authority: Address | TransactionSigner;
     /**
-     * Re-assert the AES `decryptableSupply` in the same plan, immediately after
-     * the `ApplyPendingBurn` — repairing the desync this instruction otherwise
-     * leaves behind. Omit only if you sequence
-     * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan}
-     * yourself.
+     * Refresh the AES `decryptableSupply` cache in the same plan, immediately
+     * after the `ApplyPendingBurn`, so it matches the ElGamal supply again.
+     * Omit it to leave the refresh for later
+     * ({@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan}).
      */
     resyncSupply?: {
         /**
@@ -247,12 +252,11 @@ export async function createApplyConfidentialPendingBurnInstructionPlan(input: {
         return applyPlan;
     }
     // Non-divisibly sequential: a planner must not split these across
-    // transactions. `ApplyPendingBurn` never writes `decryptableSupply` (see
-    // the warning above), so the ordering isn't about one overwriting the
-    // other — it's that the resync's `rawSupply` must reflect the supply
-    // *after* this apply. If the two land in separate transactions and the
-    // second fails or expires, `decryptableSupply` is left stale and every
-    // later confidential mint fails on-chain with an opaque proof error.
+    // transactions. `ApplyPendingBurn` never writes `decryptableSupply`, so the
+    // ordering isn't about one overwriting the other — it's that the refresh's
+    // `rawSupply` must reflect the supply *after* this apply. Landing only the
+    // apply would leave the cache stale; landing only the refresh would write a
+    // value below the true supply, which breaks reconciliation outright.
     return nonDivisibleSequentialInstructionPlan([
         applyPlan,
         buildUpdateDecryptableSupplyPlan({

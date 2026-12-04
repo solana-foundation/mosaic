@@ -17,9 +17,11 @@ import { assertConfidentialKeysMatchSupply, type ConfidentialKeys } from './keys
  *
  * The confidential supply is maintained on-chain both as an ElGamal ciphertext
  * (updated homomorphically by mint/burn) and as a cheap-to-decrypt AES
- * "decryptable supply". The two can drift — e.g. after burns whose pending-burn
- * has been applied — so the mint authority can re-assert the decryptable supply
- * to match the true supply, re-encrypting it under the supply authority's AES key.
+ * "decryptable supply" cache. The two drift after burns whose pending burn has
+ * been applied. Upstream's proof builders reconcile that drift on their own
+ * while the applied burns since the last refresh fit in 32 bits; the mint
+ * authority can also refresh the cache outright by re-asserting the true supply
+ * under the supply authority's AES key.
  *
  * Note: rotating the supply ElGamal keypair
  * (`RotateSupplyElgamalPubkey`) additionally requires a supply-re-encryption
@@ -85,12 +87,13 @@ function buildUpdateDecryptableSupplyPlan(args: UpdateDecryptableSupplyArgs): In
  * the supply AES key. Signed by the mint authority. No proof required — returns
  * a `singleInstructionPlan`.
  *
- * ⚠️ **Required after every `ApplyPendingBurn`.** That instruction advances the
- * ElGamal `confidentialSupply` but cannot re-encrypt the AES form, and a
- * confidential mint's equality proof is built from the AES form and checked
- * against the ElGamal one — so until this runs, the next
- * {@link createConfidentialMintInstructionPlan} is **rejected on-chain**. Rather
- * than sequencing this call yourself, prefer passing `resyncSupply` to
+ * An explicit **cache refresh**. `ApplyPendingBurn` advances the ElGamal
+ * `confidentialSupply` but cannot re-encrypt the AES form, so the cache falls
+ * behind. Upstream's `decryptConfidentialMintBurnSupply`, which the confidential
+ * mint and burn proof builders use, recovers the current supply as the cache
+ * minus the burns applied since it was last written, and that difference must
+ * fit in 32 bits. Refreshing after each `ApplyPendingBurn` keeps the difference
+ * at zero. Prefer passing `resyncSupply` to
  * `createApplyConfidentialPendingBurnInstructionPlan` (`./burn`), which returns
  * both steps as one ordered plan.
  *
@@ -100,10 +103,18 @@ function buildUpdateDecryptableSupplyPlan(args: UpdateDecryptableSupplyArgs): In
  * would otherwise succeed on-chain and break every subsequent confidential mint.
  *
  * The *value* written is still asserted, not verified: the program re-encrypts
- * whatever it is given. Passing a value that does not match the supply the
- * ElGamal ciphertext actually encodes leaves the mint in the same broken state
- * this instruction exists to repair, so the caller must track the true supply
- * (mint amounts added, applied burn amounts subtracted).
+ * whatever it is given, and the instruction carries no expected prior state, so
+ * the write cannot be bound to the supply it was computed from. A value below
+ * the true supply makes the reconciliation difference negative, and every later
+ * confidential mint and supply read fails until a correct value is written.
+ * So:
+ *
+ * - Compute `rawSupply` immediately before building this plan, e.g. with
+ *   upstream's `decryptConfidentialMintBurnSupply` (plus or minus the change the
+ *   same plan makes).
+ * - Run supply-changing operations (confidential mint, `ApplyPendingBurn`, this
+ *   refresh) for one mint **one at a time**. A mint that lands between reading
+ *   the supply and this write is overwritten with the stale value.
  *
  * Delegates the AES re-encryption + instruction building to the official
  * `getUpdateConfidentialMintBurnDecryptableSupplyInstructionFromSupply`.

@@ -442,7 +442,7 @@ const burn = await createConfidentialBurnInstructionPlan({
 const mintTx = await planConfidentialInstructions({ instructionPlan: mint, feePayer, version: 1 });
 
 // Apply the mint's accumulated pending burn into its confidential supply (mint authority),
-// re-syncing the decryptable supply in the same plan — see the warning below.
+// refreshing the decryptable supply cache in the same plan — see the notes below.
 const applyBurn = await createApplyConfidentialPendingBurnInstructionPlan({
     rpc,
     mint: 'MintPubkey...',
@@ -454,27 +454,14 @@ const applyBurn = await createApplyConfidentialPendingBurnInstructionPlan({
 });
 ```
 
-> ⚠️ **Never omit `resyncSupply`, or your next confidential mint will be rejected
-> on-chain.** The mint keeps its supply twice: as an
-> ElGamal ciphertext (`confidentialSupply`) and as a cheap-to-decrypt AES value
-> (`decryptableSupply`). `ApplyPendingBurn` advances the ElGamal form but **cannot**
-> re-encrypt the AES form, so the two drift apart. A confidential mint's equality proof
-> is built from the AES value and checked against the ElGamal one, so once they differ
-> the proof fails verification and the mint transaction is rejected — with no hint that
-> a stale decryptable supply is the cause.
+> **Why `resyncSupply`.** The mint keeps its supply twice: as an ElGamal ciphertext (`confidentialSupply`) and as a cheap-to-decrypt AES cache (`decryptableSupply`). `ApplyPendingBurn` advances the ElGamal form but **cannot** re-encrypt the AES cache, so the cache falls behind by the applied burn. The confidential mint and burn proof builders reconcile that drift on their own (cache minus the burns applied since it was last written), but only while that difference fits in 32 bits. `resyncSupply` refreshes the cache in the same plan, so the difference stays at zero.
 >
-> `rawSupply` is asserted, not verified: the program re-encrypts whatever you pass, in
-> **raw base units** (no decimal string form). Track the true supply yourself — mint
-> amounts added, applied burn amounts subtracted — because passing the wrong value
-> leaves the mint in exactly the broken state this instruction exists to repair.
+> ⚠️ **`rawSupply` is asserted, not verified, and cannot be bound to the supply it was computed from.** The program re-encrypts whatever you pass, in **raw base units** (no decimal string form), and the instruction carries no expected prior state. A value below the true supply makes the reconciliation difference negative, and every later confidential mint and supply read fails until a correct value is written. So compute `rawSupply` right before building the plan (`decryptConfidentialMintBurnSupply` from `@solana-program/token-2022/confidential` reads the current supply), and run supply-changing operations for one mint (confidential mint, apply pending burn, supply refresh) **one at a time**: a mint that lands between the read and the refresh is overwritten with the stale value.
 >
-> If you need the two steps as separate plans (e.g. to sign them from different places),
-> omit `resyncSupply` and sequence
-> `createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan` yourself — but then
-> the ordering is on you.
+> If you need the two steps as separate plans (e.g. to sign them from different places), omit `resyncSupply` and run `createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan` yourself, under the same rules.
 >
-> The full safe cycle is therefore:
-> `confidential mint → apply pending balance → confidential burn → apply pending burn (+ re-sync)`.
+> The full cycle is therefore:
+> `confidential mint → apply pending balance → confidential burn → apply pending burn (+ cache refresh)`.
 
 ### Credits (who may send you what)
 
