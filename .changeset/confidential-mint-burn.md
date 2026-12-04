@@ -7,7 +7,7 @@ Add confidential mint & burn
 
 Token-2022 `ConfidentialMintBurn` support: minting tokens directly **into** a confidential balance and burning them **from** one, with the amount encrypted on-chain rather than routed through a plaintext mint+deposit or withdraw+burn. `ConfidentialMintBurn` is a separate extension from `ConfidentialTransferMint`, and a mint-burn mint needs **both** — accounts must be confidential-transfer configured to hold the minted balance.
 
-The instruction-plan helpers were upstreamed in [token-2022#1357](https://github.com/solana-program/token-2022/pull/1357) and first shipped in `0.15.0`, so the SDK consumes them directly rather than generating the three mint/burn proofs itself. `0.15.0` is the hard floor for this API — `0.13.0` and `0.14.x` do not carry the helpers — but **this release ships on `0.18.0`**; see the Kit v8 entry in this changelog for the dependency set that actually lands.
+The SDK consumes token-2022's own instruction-plan helpers rather than generating the three mint/burn proofs itself: the instruction-offset variants from [token-2022#1561](https://github.com/solana-program/token-2022/pull/1561), first shipped in `0.20.2`, which is the floor for this API.
 
 **New — confidential mint/burn API**
 
@@ -20,7 +20,7 @@ The instruction-plan helpers were upstreamed in [token-2022#1357](https://github
 
 Supply keys are the **supply authority wallet's** `deriveConfidentialKeys` output. Because derivation is wallet-only (no mint or role seed), those keys are also that wallet's confidential _account_ keys for every mint it holds — so the supply authority must be a dedicated wallet holding no confidential balances. The mint and supply builders check the supplied keys against the mint's registered supply pubkey and fail fast rather than letting a wrong-wallet key surface later as an opaque on-chain proof rejection.
 
-Each mint/burn stages its proofs in context-state accounts, so a plan spans multiple transactions (proof setup → token instruction → cleanup). Callers should account for context-state cleanup on partial failure. Amounts are capped at 2⁴⁸ − 1. Rotating the supply ElGamal keypair (`RotateSupplyElgamalPubkey`) is not built yet — it needs its own re-encryption equality proof.
+**Mint and burn require transaction version 1.** Each is one non-divisible transaction, `[token instruction, verifyEquality, verifyValidity, verifyRange]`, where the token instruction reads its proofs from the verify instructions that follow it. It lands or fails as a unit, creates no proof context-state accounts and leaves nothing to clean up, so the builders take no `payer` and have no `recordBackedProof` option. The transaction is about 2.5 KB, so plan it with `planConfidentialInstructions({ version: 1 })` and set its resource limits with `estimateAndSetConfidentialResourceLimits` before signing. Amounts are capped at 2⁴⁸ − 1. Rotating the supply ElGamal keypair (`RotateSupplyElgamalPubkey`) is not built yet — it needs its own re-encryption equality proof.
 
 **Breaking — plaintext and convert paths now reject `ConfidentialMintBurn` mints.** A mint-burn mint has no plaintext balance side, so these throw with a message pointing at the confidential equivalent instead of building a transaction the program would reject:
 

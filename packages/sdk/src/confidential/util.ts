@@ -27,7 +27,9 @@ type UpstreamRecordProofOptions = Pick<
  * version-1 transactions carry the limit in a header field with 4096 bytes to
  * spare. In both cases this option only adds transactions and rent churn.
  *
- * Supported by the confidential mint, burn, transfer and withdraw builders. On a fee-bearing
+ * Supported by the confidential transfer and withdraw builders. Mint and burn
+ * verify their proofs inside one version-1 transaction instead, so they have no
+ * record-backed form. On a fee-bearing
  * mint the transfer's range proof is always record-backed (upstream gives the
  * fee-aware variant no inline form), so there this option only overrides the
  * record's payer, authority and rent receiver.

@@ -95,7 +95,7 @@ export interface DeriveConfidentialKeysInput {
 /**
  * Derives the ElGamal keypair and AES key for a confidential-balance holder,
  * bound to the **wallet alone** — no token-account, owner, or mint seed. One
- * signature yields both keys (`ConfidentialKeys.signerMessage(new Uint8Array(0))`,
+ * signature yields both keys (`ConfidentialKeys.signerMessage()`,
  * then `fromSignature`).
  *
  * Because there is no seed, the same signer always derives the same keys for
@@ -112,7 +112,7 @@ export interface DeriveConfidentialKeysInput {
  */
 export async function deriveConfidentialKeys(input: DeriveConfidentialKeysInput): Promise<ConfidentialKeys> {
     const { signer } = input;
-    const message = ZkConfidentialKeys.signerMessage(new Uint8Array(0));
+    const message = ZkConfidentialKeys.signerMessage();
 
     let signatures: Awaited<ReturnType<MessagePartialSigner['signMessages']>>[number];
     try {

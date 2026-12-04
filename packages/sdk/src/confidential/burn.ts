@@ -1,6 +1,5 @@
 import {
     type Address,
-    type GetMinimumBalanceForRentExemptionApi,
     type InstructionPlan,
     type Rpc,
     type SolanaRpcApi,
@@ -10,10 +9,8 @@ import {
 } from '@solana/kit';
 import { fetchMint, fetchToken, getApplyConfidentialPendingBurnInstruction } from '@solana-program/token-2022';
 import {
-    getConfidentialBurnInstructionPlan,
-    getConfidentialBurnWithRecordInstructionPlan,
-    getPermissionedConfidentialBurnInstructionPlan,
-    getPermissionedConfidentialBurnWithRecordInstructionPlan,
+    getConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
+    getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
 } from '@solana-program/token-2022/confidential';
 import { toSigner } from '../signers.js';
 import { getPermissionedBurnAuthorityFromMint } from '../transaction-util.js';
@@ -25,7 +22,7 @@ import {
 } from './extensions.js';
 import { assertConfidentialKeysMatchAccount, type ConfidentialKeys } from './keys.js';
 import { assertConfidentialSupplyKeysForMint, buildUpdateDecryptableSupplyPlan } from './supply.js';
-import { type RecordBackedProof, type TokenAmount, tokenAmountToRaw } from './util.js';
+import { type TokenAmount, tokenAmountToRaw } from './util.js';
 
 /**
  * Confidentially **burns** tokens from an account's available confidential
@@ -33,12 +30,19 @@ import { type RecordBackedProof, type TokenAmount, tokenAmountToRaw } from './ut
  * `pending_burn` accumulator until {@link createApplyConfidentialPendingBurnInstructionPlan}
  * is run). The burn amount stays encrypted on-chain.
  *
- * Wraps the official `getConfidentialBurnInstructionPlan` (standard variant) or,
- * for mints carrying the `PermissionedBurn` extension,
- * `getPermissionedConfidentialBurnInstructionPlan`. Both generate the three
- * required proofs (equality, grouped-ciphertext validity, U128 range) and wire
- * them through context-state accounts, so the plan spans multiple transactions
- * (proof setup → burn → cleanup).
+ * Wraps the official `getConfidentialBurnWithInstructionOffsetProofsInstructionPlan`
+ * (standard variant) or, for mints carrying the `PermissionedBurn` extension,
+ * `getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan`.
+ * Both generate the three required proofs (equality, grouped-ciphertext
+ * validity, U128 range) and verify them as `zk-elgamal-proof` instructions in
+ * the same transaction as the burn. The plan is one non-divisible transaction,
+ * `[burn, verifyEquality, verifyValidity, verifyRange]`: it lands or fails as a
+ * unit, creates no context-state accounts, and leaves nothing to clean up.
+ *
+ * **Requires transaction version 1**, exactly as
+ * {@link createConfidentialMintInstructionPlan} does: plan with `version: 1` and
+ * set resource limits with `estimateAndSetConfidentialResourceLimits` before
+ * signing.
  *
  * The burn is always authored by the **account owner** (`authority`, who holds
  * the account keys). On a `PermissionedBurn` mint the token-2022 program rejects
@@ -52,9 +56,8 @@ import { type RecordBackedProof, type TokenAmount, tokenAmountToRaw } from './ut
  * both-extensions-required + account-configured fail-fast.
  */
 export async function createConfidentialBurnInstructionPlan(input: {
-    rpc: Rpc<GetMinimumBalanceForRentExemptionApi & SolanaRpcApi>;
-    /** Pays for the context-state account rent. */
-    payer: TransactionSigner;
+    /** Reads the mint and the source account. */
+    rpc: Rpc<SolanaRpcApi>;
     /** The token mint (must carry `ConfidentialMintBurn`). */
     mint: Address;
     /** The source confidential token account to burn from. */
@@ -73,13 +76,6 @@ export async function createConfidentialBurnInstructionPlan(input: {
      * otherwise. A bare address becomes a no-op signer.
      */
     permissionedBurnAuthority?: Address | TransactionSigner;
-    /**
-     * Stage the batched range proof in an SPL Record account instead of inline in
-     * the verify instruction data. Pass this (`{}` is enough) when sending with an
-     * executor that sets compute-unit limits — see {@link RecordBackedProof}.
-     * Applies to both the standard and the permissioned burn variant.
-     */
-    recordBackedProof?: RecordBackedProof;
 }): Promise<InstructionPlan> {
     const [mintDecoded, tokenDecoded] = await Promise.all([
         fetchMint(input.rpc, input.mint),
@@ -102,10 +98,8 @@ export async function createConfidentialBurnInstructionPlan(input: {
                 `both are required for confidential burn.`,
         );
     }
-    // The plan is a multi-transaction sequence: its proof-setup transactions run
-    // (and fund three rent-paying context-state accounts) before the burn itself
-    // reaches the chain. A mint mismatch caught only on-chain would therefore fail
-    // the burn *and* skip the cleanup transaction, stranding that rent.
+    // The program would reject an account of another mint, but only after the
+    // caller has generated three proofs and paid for a simulation; say so here.
     if (tokenDecoded.data.mint !== input.mint) {
         throw new Error(
             `Token account ${input.tokenAccount} belongs to mint ${tokenDecoded.data.mint}, ` + `not ${input.mint}.`,
@@ -128,8 +122,6 @@ export async function createConfidentialBurnInstructionPlan(input: {
     const authoritySigner = toSigner(input.authority);
 
     const commonArgs = {
-        rpc: input.rpc,
-        payer: input.payer,
         token: input.tokenAccount,
         mint: input.mint,
         mintAccount: mintDecoded.data,
@@ -140,10 +132,6 @@ export async function createConfidentialBurnInstructionPlan(input: {
         aesKey: input.keys.aes,
         auditorElgamalPubkey: input.auditorElgamalPubkey,
     };
-
-    // Resolved once so the standard, permissioned and self-burn branches below all
-    // opt into the record-backed range proof identically.
-    const recordProofArgs = input.recordBackedProof;
 
     // On a PermissionedBurn mint the token-2022 program rejects the standard
     // burn variant (TokenError::InvalidInstruction) and requires the
@@ -173,34 +161,20 @@ export async function createConfidentialBurnInstructionPlan(input: {
         // the caller supplied as a real signer.
         if (providedAuthority.address === authoritySigner.address) {
             const sharedAuthority = typeof input.authority === 'string' ? providedAuthority : authoritySigner;
-            const sharedArgs = {
+            return getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan({
                 ...commonArgs,
                 authority: sharedAuthority,
                 permissionedBurnAuthority: sharedAuthority,
-            };
-            if (recordProofArgs !== undefined) {
-                return getPermissionedConfidentialBurnWithRecordInstructionPlan({ ...sharedArgs, ...recordProofArgs });
-            }
-            return getPermissionedConfidentialBurnInstructionPlan(sharedArgs);
-        }
-
-        const permissionedArgs = {
-            ...commonArgs,
-            permissionedBurnAuthority: providedAuthority,
-        };
-        if (recordProofArgs !== undefined) {
-            return getPermissionedConfidentialBurnWithRecordInstructionPlan({
-                ...permissionedArgs,
-                ...recordProofArgs,
             });
         }
-        return getPermissionedConfidentialBurnInstructionPlan(permissionedArgs);
+
+        return getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan({
+            ...commonArgs,
+            permissionedBurnAuthority: providedAuthority,
+        });
     }
 
-    if (recordProofArgs !== undefined) {
-        return getConfidentialBurnWithRecordInstructionPlan({ ...commonArgs, ...recordProofArgs });
-    }
-    return getConfidentialBurnInstructionPlan(commonArgs);
+    return getConfidentialBurnWithInstructionOffsetProofsInstructionPlan(commonArgs);
 }
 
 /**

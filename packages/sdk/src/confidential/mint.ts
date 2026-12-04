@@ -1,16 +1,6 @@
-import {
-    type Address,
-    type GetMinimumBalanceForRentExemptionApi,
-    type InstructionPlan,
-    type Rpc,
-    type SolanaRpcApi,
-    type TransactionSigner,
-} from '@solana/kit';
+import { type Address, type InstructionPlan, type Rpc, type SolanaRpcApi, type TransactionSigner } from '@solana/kit';
 import { fetchMint, fetchToken } from '@solana-program/token-2022';
-import {
-    getConfidentialMintInstructionPlan,
-    getConfidentialMintWithRecordInstructionPlan,
-} from '@solana-program/token-2022/confidential';
+import { getConfidentialMintWithInstructionOffsetProofsInstructionPlan } from '@solana-program/token-2022/confidential';
 import { toSigner } from '../signers.js';
 import {
     getConfidentialMintBurnSupplyElgamalPubkey,
@@ -19,17 +9,26 @@ import {
     isConfidentialTransferMint,
 } from './extensions.js';
 import { assertConfidentialKeysMatchSupply, type ConfidentialKeys } from './keys.js';
-import { type RecordBackedProof, type TokenAmount, tokenAmountToRaw } from './util.js';
+import { type TokenAmount, tokenAmountToRaw } from './util.js';
 
 /**
  * Confidentially **mints** tokens directly into a confidential balance,
  * increasing the encrypted total supply. Unlike a plaintext mint + deposit, the
  * amount never appears on-chain in the clear.
  *
- * Wraps the official `getConfidentialMintInstructionPlan`, which generates the
- * three required proofs (ciphertext-commitment equality, grouped ciphertext
- * validity, U128 range) and wires them through context-state accounts; the
- * resulting plan spans multiple transactions (proof setup → mint → cleanup).
+ * Wraps the official `getConfidentialMintWithInstructionOffsetProofsInstructionPlan`,
+ * which generates the three required proofs (ciphertext-commitment equality,
+ * grouped ciphertext validity, U128 range) and verifies them as `zk-elgamal-proof`
+ * instructions in the same transaction as the mint. The plan is one
+ * non-divisible transaction, `[mint, verifyEquality, verifyValidity, verifyRange]`:
+ * it lands or fails as a unit, creates no context-state accounts, and leaves
+ * nothing to clean up.
+ *
+ * **Requires transaction version 1.** The transaction is about 2.5 KB, over the
+ * 1232-byte legacy/v0 limit. Plan it with `planConfidentialInstructions({ version: 1 })`
+ * (or `createConfidentialTransactionPlanner(feePayer, { version: 1 })`) and set
+ * its resource limits before signing with `estimateAndSetConfidentialResourceLimits`:
+ * a version-1 message without them is budgeted 0 compute units and fails.
  *
  * Reads the mint (for decimals + supply state) and the destination account, and
  * adds the Mosaic value-adds: decimal `TokenAmount` handling and a
@@ -39,9 +38,8 @@ import { type RecordBackedProof, type TokenAmount, tokenAmountToRaw } from './ut
  * the auditor from the decoded mint unless overridden.
  */
 export async function createConfidentialMintInstructionPlan(input: {
-    rpc: Rpc<GetMinimumBalanceForRentExemptionApi & SolanaRpcApi>;
-    /** Pays for the context-state account rent. */
-    payer: TransactionSigner;
+    /** Reads the mint and the destination account. */
+    rpc: Rpc<SolanaRpcApi>;
     /** The token mint (must carry `ConfidentialMintBurn`). */
     mint: Address;
     /** Destination confidential token account (where the minted balance lands). */
@@ -59,12 +57,6 @@ export async function createConfidentialMintInstructionPlan(input: {
     supplyKeys: ConfidentialKeys;
     /** Override the auditor pubkey; defaults to the mint's configured auditor. */
     auditorElgamalPubkey?: Address;
-    /**
-     * Stage the batched range proof in an SPL Record account instead of inline in
-     * the verify instruction data. Pass this (`{}` is enough) when sending with an
-     * executor that sets compute-unit limits — see {@link RecordBackedProof}.
-     */
-    recordBackedProof?: RecordBackedProof;
 }): Promise<InstructionPlan> {
     const [mintDecoded, destinationDecoded] = await Promise.all([
         fetchMint(input.rpc, input.mint),
@@ -87,10 +79,8 @@ export async function createConfidentialMintInstructionPlan(input: {
                 `both are required for confidential mint.`,
         );
     }
-    // The plan is a multi-transaction sequence: its proof-setup transactions run
-    // (and fund three rent-paying context-state accounts) before the mint itself
-    // reaches the chain. A mint mismatch caught only on-chain would therefore fail
-    // the mint *and* skip the cleanup transaction, stranding that rent.
+    // The program would reject a destination of another mint, but only after the
+    // caller has generated three proofs and paid for a simulation; say so here.
     if (destinationDecoded.data.mint !== input.mint) {
         throw new Error(
             `Token account ${input.destinationToken} belongs to mint ${destinationDecoded.data.mint}, ` +
@@ -114,9 +104,7 @@ export async function createConfidentialMintInstructionPlan(input: {
 
     const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
 
-    const args = {
-        rpc: input.rpc,
-        payer: input.payer,
+    return getConfidentialMintWithInstructionOffsetProofsInstructionPlan({
         token: input.destinationToken,
         mint: input.mint,
         mintAccount: mintDecoded.data,
@@ -126,13 +114,5 @@ export async function createConfidentialMintInstructionPlan(input: {
         supplyElgamalKeypair: input.supplyKeys.elgamal,
         supplyAesKey: input.supplyKeys.aes,
         auditorElgamalPubkey: input.auditorElgamalPubkey,
-    };
-
-    if (input.recordBackedProof !== undefined) {
-        return getConfidentialMintWithRecordInstructionPlan({
-            ...args,
-            ...input.recordBackedProof,
-        });
-    }
-    return getConfidentialMintInstructionPlan(args);
+    });
 }
