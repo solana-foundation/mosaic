@@ -157,9 +157,10 @@ export class Token {
     }
 
     withPermanentDelegate(authority: Address): Token {
-        const permanentDelegateExtension = extension('PermanentDelegate', {
-            delegate: authority,
-        });
+        // A plain literal: since token-2022 0.20 `extension()` returns the
+        // `ExtensionArgs` variant (`delegate: Address | HasAddress`), which the
+        // decoded `Extension[]` this builder stores cannot hold.
+        const permanentDelegateExtension: Extension = { __kind: 'PermanentDelegate', delegate: authority };
         this.extensions.push(permanentDelegateExtension);
         return this;
     }
