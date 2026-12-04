@@ -80,6 +80,9 @@ import { describeSkipIf } from './helpers.js';
  *                             also simulates each transaction to replace the planner's
  *                             provisory resource limits, which version 1 requires.
  *                             Needs an Agave ≥ 4.2.2 RPC; devnet qualifies.
+ *                             Confidential mint and burn ignore it and always plan
+ *                             at `1`: their proofs ride in the same transaction,
+ *                             which only fits version 1.
  *
  * Every plan logs its transaction count and each message's size against the
  * version's limit, so the two versions can be compared run to run.
@@ -263,9 +266,10 @@ async function signSendConfirm(rpc: Rpc<SolanaRpcApi>, baseMessage: unknown): Pr
             // to zero, so the planner's provisory values must be replaced with
             // simulated ones before signing — per transaction, here rather than
             // up front, because later transactions read context-state accounts
-            // that earlier ones in the same plan create.
+            // that earlier ones in the same plan create. Keyed off the message
+            // rather than TX_VERSION: mint and burn are always planned at 1.
             const message =
-                TX_VERSION === 1
+                (baseMessage as { version?: unknown }).version === 1
                     ? await withBackoff('estimateResourceLimits', () =>
                           estimateAndSetConfidentialResourceLimits({
                               rpc: rpc as Parameters<typeof estimateAndSetConfidentialResourceLimits>[0]['rpc'],
@@ -324,10 +328,10 @@ async function waitForToken2022Account(rpc: Rpc<SolanaRpcApi>, account: Address)
  * version-1 plan is actually cheaper (fewer signatures, fewer round trips,
  * less context-state rent churn) than the version-0 one it replaces.
  */
-function logPlanShape(step: string, plan: TransactionPlan): void {
+function logPlanShape(step: string, plan: TransactionPlan, version: ConfidentialTransactionVersion): void {
     const messages = flattenTransactionPlan(plan).map(p => p.message);
     const sizes = messages.map(m => `${getTransactionMessageSize(m)}/${getTransactionMessageSizeLimit(m)}`);
-    console.log(`  plan[v${TX_VERSION}] ${step}: ${messages.length} tx — ${sizes.join(', ')} bytes`);
+    console.log(`  plan[v${version}] ${step}: ${messages.length} tx — ${sizes.join(', ')} bytes`);
 }
 
 /** Walks a TransactionPlan, sending each transaction (in order); returns all signatures. */
@@ -336,9 +340,14 @@ async function runPlan(
     feePayer: TransactionSigner,
     instructionPlan: InstructionPlan,
     step = 'plan',
+    version: ConfidentialTransactionVersion = TX_VERSION,
+    expectedTransactions?: number,
 ): Promise<Signature[]> {
-    const plan = await planConfidentialInstructions({ instructionPlan, feePayer, version: TX_VERSION });
-    logPlanShape(step, plan);
+    const plan = await planConfidentialInstructions({ instructionPlan, feePayer, version });
+    logPlanShape(step, plan, version);
+    if (expectedTransactions !== undefined) {
+        expect(flattenTransactionPlan(plan)).toHaveLength(expectedTransactions);
+    }
     return runTransactionPlan(client, plan);
 }
 
@@ -369,7 +378,14 @@ function trackSteps(client: Client) {
         );
     const step = async (label: string, feePayer: TransactionSigner, plan: InstructionPlan) =>
         record(label, await runPlan(client, feePayer, plan, label));
-    return { txLog, record, step };
+    /**
+     * A confidential mint or burn: always tx v1, and always exactly one
+     * transaction, because its proofs are verified by sibling instructions in
+     * that same transaction rather than in context-state accounts.
+     */
+    const atomicV1Step = async (label: string, feePayer: TransactionSigner, plan: InstructionPlan) =>
+        record(label, await runPlan(client, feePayer, plan, label, 1, 1));
+    return { txLog, record, step, atomicV1Step };
 }
 
 describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
@@ -629,7 +645,7 @@ describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
             tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
         });
 
-        const { txLog, record, step } = trackSteps(client);
+        const { txLog, record, step, atomicV1Step } = trackSteps(client);
 
         // The supply authority's wallet-only keys back the encrypted supply; they
         // must be derived before the mint so their init values can be baked into
@@ -673,12 +689,11 @@ describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
             await waitForToken2022Account(rpc, ownerAta);
 
             // 3. Confidentially mint straight into the owner's pending balance.
-            await step(
+            await atomicV1Step(
                 'confidential-mint',
                 payer,
                 await createConfidentialMintInstructionPlan({
                     rpc,
-                    payer,
                     mint: mint.address,
                     destinationToken: ownerAta,
                     authority: payer,
@@ -702,12 +717,11 @@ describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
             expect(afterMint?.decrypted?.availableBalance).toBe(CONFIDENTIAL_MINT_AMOUNT);
 
             // 5. Confidentially burn part of the available balance.
-            await step(
+            await atomicV1Step(
                 'confidential-burn',
                 payer,
                 await createConfidentialBurnInstructionPlan({
                     rpc,
-                    payer,
                     mint: mint.address,
                     tokenAccount: ownerAta,
                     authority: holder,
@@ -742,12 +756,11 @@ describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
 
             // 7. Mint again after the re-sync: proves the supply representations are
             //    back in agreement and the documented cycle is actually repeatable.
-            await step(
+            await atomicV1Step(
                 'confidential-mint-after-resync',
                 payer,
                 await createConfidentialMintInstructionPlan({
                     rpc,
-                    payer,
                     mint: mint.address,
                     destinationToken: ownerAta,
                     authority: payer,

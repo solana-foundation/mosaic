@@ -5,30 +5,22 @@ import type { ConfidentialKeys } from '../keys.js';
 
 // --- Mocks --------------------------------------------------------------------
 // mint.ts / burn.ts are thin wrappers over the official token-2022 confidential
-// mint/burn `InstructionPlan` helpers (`@solana-program/token-2022/confidential`).
-// The proof generation + context-state assembly now live upstream (and are
+// mint/burn instruction-offset `InstructionPlan` helpers
+// (`@solana-program/token-2022/confidential`).
+// The proof generation + sibling verify instructions now live upstream (and are
 // covered by token-2022's own tests), so these tests assert only the Mosaic
 // *wrapper* contract: the prerequisite fail-fast guards and correct argument
 // mapping (decimal scaling, decoded accounts, threaded keys) into the upstream
 // helper. We mock the upstream helpers and stub the RPC fetches.
 
-const mintPlan = { kind: 'sequential' as const, id: 'mint-plan' };
-const burnPlan = { kind: 'sequential' as const, id: 'burn-plan' };
-const permissionedBurnPlan = { kind: 'sequential' as const, id: 'permissioned-burn-plan' };
-const mockGetConfidentialMintInstructionPlan = jest.fn(async (_input: unknown) => mintPlan);
-const mockGetConfidentialBurnInstructionPlan = jest.fn(async (_input: unknown) => burnPlan);
-const mockGetPermissionedConfidentialBurnInstructionPlan = jest.fn(async (_input: unknown) => permissionedBurnPlan);
-// The record-backed variants stage the batched range proof in an SPL Record
-// account instead of inline in the verify instruction data. Distinct plan
-// identities so a test can prove which variant was dispatched to.
-const mintWithRecordPlan = { kind: 'sequential' as const, id: 'mint-with-record-plan' };
-const burnWithRecordPlan = { kind: 'sequential' as const, id: 'burn-with-record-plan' };
-const permissionedBurnWithRecordPlan = { kind: 'sequential' as const, id: 'permissioned-burn-with-record-plan' };
-const mockGetConfidentialMintWithRecordInstructionPlan = jest.fn(async (_input: unknown) => mintWithRecordPlan);
-const mockGetConfidentialBurnWithRecordInstructionPlan = jest.fn(async (_input: unknown) => burnWithRecordPlan);
-const mockGetPermissionedConfidentialBurnWithRecordInstructionPlan = jest.fn(
-    async (_input: unknown) => permissionedBurnWithRecordPlan,
-);
+// The instruction-offset helpers are synchronous: they build one tx-v1
+// transaction with the proofs as sibling verify instructions, and need no RPC.
+const mintPlan = { kind: 'single' as const, id: 'mint-plan' };
+const burnPlan = { kind: 'single' as const, id: 'burn-plan' };
+const permissionedBurnPlan = { kind: 'single' as const, id: 'permissioned-burn-plan' };
+const mockGetConfidentialMintInstructionPlan = jest.fn((_input: unknown) => mintPlan);
+const mockGetConfidentialBurnInstructionPlan = jest.fn((_input: unknown) => burnPlan);
+const mockGetPermissionedConfidentialBurnInstructionPlan = jest.fn((_input: unknown) => permissionedBurnPlan);
 /**
  * The decryptable-supply instruction the real helper builds; stubbed here because
  * `burn.ts`'s `resyncSupply` path only needs to be shown to sequence it after the
@@ -42,16 +34,12 @@ const updateDecryptableSupplyIx = {
 };
 const mockGetUpdateDecryptableSupplyInstruction = jest.fn((_input: unknown) => updateDecryptableSupplyIx);
 jest.mock('@solana-program/token-2022/confidential', () => ({
-    getConfidentialMintInstructionPlan: (input: unknown) => mockGetConfidentialMintInstructionPlan(input),
-    getConfidentialBurnInstructionPlan: (input: unknown) => mockGetConfidentialBurnInstructionPlan(input),
-    getPermissionedConfidentialBurnInstructionPlan: (input: unknown) =>
+    getConfidentialMintWithInstructionOffsetProofsInstructionPlan: (input: unknown) =>
+        mockGetConfidentialMintInstructionPlan(input),
+    getConfidentialBurnWithInstructionOffsetProofsInstructionPlan: (input: unknown) =>
+        mockGetConfidentialBurnInstructionPlan(input),
+    getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan: (input: unknown) =>
         mockGetPermissionedConfidentialBurnInstructionPlan(input),
-    getConfidentialMintWithRecordInstructionPlan: (input: unknown) =>
-        mockGetConfidentialMintWithRecordInstructionPlan(input),
-    getConfidentialBurnWithRecordInstructionPlan: (input: unknown) =>
-        mockGetConfidentialBurnWithRecordInstructionPlan(input),
-    getPermissionedConfidentialBurnWithRecordInstructionPlan: (input: unknown) =>
-        mockGetPermissionedConfidentialBurnWithRecordInstructionPlan(input),
     getUpdateConfidentialMintBurnDecryptableSupplyInstructionFromSupply: (input: unknown) =>
         mockGetUpdateDecryptableSupplyInstruction(input),
 }));
@@ -133,7 +121,6 @@ const fakeSupplyKeys = fakeKeysFor(SUPPLY_PK, 'supply');
 
 describe('confidential mint (wrapper)', () => {
     let rpc: ReturnType<typeof createMockRpc>;
-    const payer = createMockSigner('Payer1111111111111111111111111111111111111');
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -147,7 +134,6 @@ describe('confidential mint (wrapper)', () => {
     it('delegates to the upstream mint helper with mapped args', async () => {
         const plan = await createConfidentialMintInstructionPlan({
             rpc: rpc as never,
-            payer,
             mint: MINT,
             destinationToken: DEST_TOKEN,
             authority: AUTHORITY,
@@ -169,12 +155,15 @@ describe('confidential mint (wrapper)', () => {
         expect(arg.supplyElgamalKeypair).toBe(fakeSupplyKeys.elgamal);
         expect(arg.supplyAesKey).toBe(fakeSupplyKeys.aes);
         expect(arg.auditorElgamalPubkey).toBeUndefined();
+        // Proofs are verified in the same transaction, so nothing is funded:
+        // the upstream helper takes neither a payer nor an RPC.
+        expect(arg).not.toHaveProperty('payer');
+        expect(arg).not.toHaveProperty('rpc');
     });
 
     it('forwards an auditor override to the upstream helper', async () => {
         await createConfidentialMintInstructionPlan({
             rpc: rpc as never,
-            payer,
             mint: MINT,
             destinationToken: DEST_TOKEN,
             authority: AUTHORITY,
@@ -191,7 +180,6 @@ describe('confidential mint (wrapper)', () => {
         await expect(
             createConfidentialMintInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 destinationToken: DEST_TOKEN,
                 authority: AUTHORITY,
@@ -207,7 +195,6 @@ describe('confidential mint (wrapper)', () => {
         await expect(
             createConfidentialMintInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 destinationToken: DEST_TOKEN,
                 authority: AUTHORITY,
@@ -218,15 +205,13 @@ describe('confidential mint (wrapper)', () => {
         expect(mockGetConfidentialMintInstructionPlan).not.toHaveBeenCalled();
     });
 
-    // The plan is multi-transaction: proof setup funds three context-state
-    // accounts before the mint instruction lands, so a mismatch caught only
-    // on-chain would strand their rent with no cleanup transaction.
+    // The program would reject it too, but only after three proofs and a
+    // simulation; the wrapper names the mismatch up front.
     it('fails fast when the destination account belongs to a different mint', async () => {
         mockTokenMint = OTHER_MINT;
         await expect(
             createConfidentialMintInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 destinationToken: DEST_TOKEN,
                 authority: AUTHORITY,
@@ -242,7 +227,6 @@ describe('confidential mint (wrapper)', () => {
         await expect(
             createConfidentialMintInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 destinationToken: DEST_TOKEN,
                 authority: AUTHORITY,
@@ -260,7 +244,6 @@ describe('confidential mint (wrapper)', () => {
         await expect(
             createConfidentialMintInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 destinationToken: DEST_TOKEN,
                 authority: AUTHORITY,
@@ -271,78 +254,10 @@ describe('confidential mint (wrapper)', () => {
         ).rejects.toThrow(/registered supply key/);
         expect(mockGetConfidentialMintInstructionPlan).not.toHaveBeenCalled();
     });
-
-    // The inline range proof leaves the verify transaction too close to the size
-    // limit to fit a compute-unit-limit instruction, so callers sending through an
-    // executor that sets CU limits must be able to opt into the record-backed form.
-    describe('recordBackedProof', () => {
-        it('uses the inline variant when the option is omitted', async () => {
-            const plan = await createConfidentialMintInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                destinationToken: DEST_TOKEN,
-                authority: AUTHORITY,
-                amount: '1',
-                supplyKeys: fakeSupplyKeys,
-            });
-            expect(plan).toBe(mintPlan);
-            expect(mockGetConfidentialMintWithRecordInstructionPlan).not.toHaveBeenCalled();
-        });
-
-        it('dispatches to the record-backed variant when the option is present', async () => {
-            const plan = await createConfidentialMintInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                destinationToken: DEST_TOKEN,
-                authority: AUTHORITY,
-                amount: '1',
-                supplyKeys: fakeSupplyKeys,
-                recordBackedProof: {},
-            });
-            expect(plan).toBe(mintWithRecordPlan);
-            expect(mockGetConfidentialMintInstructionPlan).not.toHaveBeenCalled();
-            // An empty option object must not fabricate record args; upstream
-            // defaults them (record payer -> payer, authority -> ephemeral signer).
-            const recordArgs = mockGetConfidentialMintWithRecordInstructionPlan.mock.calls[0][0] as any;
-            expect(recordArgs.recordPayer).toBeUndefined();
-            expect(recordArgs.recordAuthority).toBeUndefined();
-            expect(recordArgs.recordRentReceiver).toBeUndefined();
-        });
-
-        it('forwards the record payer, authority and rent receiver', async () => {
-            const recordPayer = createMockSigner('RecPayer111111111111111111111111111111111');
-            const recordAuthority = createMockSigner('RecAuth11111111111111111111111111111111111');
-            await createConfidentialMintInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                destinationToken: DEST_TOKEN,
-                authority: AUTHORITY,
-                amount: '1',
-                supplyKeys: fakeSupplyKeys,
-                recordBackedProof: { recordPayer, recordAuthority, recordRentReceiver: AUTHORITY },
-            });
-            expect(mockGetConfidentialMintWithRecordInstructionPlan).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    recordPayer,
-                    recordAuthority,
-                    recordRentReceiver: AUTHORITY,
-                    // The ordinary mint args must survive the record dispatch.
-                    mint: MINT,
-                    token: DEST_TOKEN,
-                    amount: 1_000_000n,
-                    supplyElgamalKeypair: fakeSupplyKeys.elgamal,
-                }),
-            );
-        });
-    });
 });
 
 describe('confidential burn (wrapper)', () => {
     let rpc: ReturnType<typeof createMockRpc>;
-    const payer = createMockSigner('Payer1111111111111111111111111111111111111');
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -356,7 +271,6 @@ describe('confidential burn (wrapper)', () => {
     it('delegates to the upstream burn helper with mapped args', async () => {
         const plan = await createConfidentialBurnInstructionPlan({
             rpc: rpc as never,
-            payer,
             mint: MINT,
             tokenAccount: SOURCE_TOKEN,
             authority: AUTHORITY,
@@ -375,6 +289,8 @@ describe('confidential burn (wrapper)', () => {
         expect(arg.sourceElgamalKeypair).toBe(fakeKeys.elgamal);
         expect(arg.aesKey).toBe(fakeKeys.aes);
         expect(arg.auditorElgamalPubkey).toBeUndefined();
+        expect(arg).not.toHaveProperty('payer');
+        expect(arg).not.toHaveProperty('rpc');
     });
 
     it('fails fast when the mint lacks the ConfidentialMintBurn extension', async () => {
@@ -382,7 +298,6 @@ describe('confidential burn (wrapper)', () => {
         await expect(
             createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -398,7 +313,6 @@ describe('confidential burn (wrapper)', () => {
         await expect(
             createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -414,7 +328,6 @@ describe('confidential burn (wrapper)', () => {
         await expect(
             createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -430,7 +343,6 @@ describe('confidential burn (wrapper)', () => {
         await expect(
             createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -451,7 +363,6 @@ describe('confidential burn (wrapper)', () => {
 
             const plan = await createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -478,7 +389,6 @@ describe('confidential burn (wrapper)', () => {
             await expect(
                 createConfidentialBurnInstructionPlan({
                     rpc: rpc as never,
-                    payer,
                     mint: MINT,
                     tokenAccount: SOURCE_TOKEN,
                     authority: AUTHORITY,
@@ -495,7 +405,6 @@ describe('confidential burn (wrapper)', () => {
 
             const plan = await createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -517,7 +426,6 @@ describe('confidential burn (wrapper)', () => {
 
             await createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: ownerSigner,
@@ -537,7 +445,6 @@ describe('confidential burn (wrapper)', () => {
 
             await createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: BURN_AUTHORITY,
@@ -556,7 +463,6 @@ describe('confidential burn (wrapper)', () => {
 
             await createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -575,7 +481,6 @@ describe('confidential burn (wrapper)', () => {
 
             const plan = await createConfidentialBurnInstructionPlan({
                 rpc: rpc as never,
-                payer,
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: AUTHORITY,
@@ -586,100 +491,6 @@ describe('confidential burn (wrapper)', () => {
 
             expect(plan).toBe(burnPlan);
             expect(mockGetPermissionedConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
-        });
-    });
-
-    // The record-backed option has to survive branch selection: the standard, the
-    // permissioned and the collapsed self-burn paths must each dispatch to their
-    // own record-backed variant rather than silently falling back to inline.
-    describe('recordBackedProof', () => {
-        it('uses the inline variant when the option is omitted', async () => {
-            const plan = await createConfidentialBurnInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                tokenAccount: SOURCE_TOKEN,
-                authority: AUTHORITY,
-                amount: '1',
-                keys: fakeKeys,
-            });
-            expect(plan).toBe(burnPlan);
-            expect(mockGetConfidentialBurnWithRecordInstructionPlan).not.toHaveBeenCalled();
-        });
-
-        it('dispatches the standard burn to its record-backed variant', async () => {
-            const recordAuthority = createMockSigner('RecAuth11111111111111111111111111111111111');
-            const plan = await createConfidentialBurnInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                tokenAccount: SOURCE_TOKEN,
-                authority: AUTHORITY,
-                amount: '2',
-                keys: fakeKeys,
-                recordBackedProof: { recordAuthority },
-            });
-            expect(plan).toBe(burnWithRecordPlan);
-            expect(mockGetConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
-            expect(mockGetConfidentialBurnWithRecordInstructionPlan).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    recordAuthority,
-                    mint: MINT,
-                    token: SOURCE_TOKEN,
-                    amount: 2_000_000n,
-                    sourceElgamalKeypair: fakeKeys.elgamal,
-                }),
-            );
-        });
-
-        it('dispatches the permissioned burn to its record-backed variant', async () => {
-            mockMintExtensions = [MINT_BURN_EXT, TRANSFER_MINT_EXT, PERMISSIONED_BURN_EXT];
-            const burnAuthoritySigner = createMockSigner(BURN_AUTHORITY);
-
-            const plan = await createConfidentialBurnInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                tokenAccount: SOURCE_TOKEN,
-                authority: AUTHORITY,
-                amount: '1',
-                keys: fakeKeys,
-                permissionedBurnAuthority: burnAuthoritySigner,
-                recordBackedProof: {},
-            });
-
-            expect(plan).toBe(permissionedBurnWithRecordPlan);
-            expect(mockGetPermissionedConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
-            expect(mockGetPermissionedConfidentialBurnWithRecordInstructionPlan).toHaveBeenCalledWith(
-                expect.objectContaining({ permissionedBurnAuthority: burnAuthoritySigner }),
-            );
-        });
-
-        it('keeps the self-burn single-signer collapse on the record-backed path', async () => {
-            mockMintExtensions = [MINT_BURN_EXT, TRANSFER_MINT_EXT, PERMISSIONED_BURN_EXT];
-            const ownerAndBurnAuthority = createMockSigner(BURN_AUTHORITY);
-
-            const plan = await createConfidentialBurnInstructionPlan({
-                rpc: rpc as never,
-                payer,
-                mint: MINT,
-                tokenAccount: SOURCE_TOKEN,
-                authority: ownerAndBurnAuthority,
-                amount: '1',
-                keys: fakeKeys,
-                permissionedBurnAuthority: BURN_AUTHORITY,
-                recordBackedProof: {},
-            });
-
-            expect(plan).toBe(permissionedBurnWithRecordPlan);
-            const call = mockGetPermissionedConfidentialBurnWithRecordInstructionPlan.mock.calls[0][0] as {
-                authority: unknown;
-                permissionedBurnAuthority: unknown;
-            };
-            // Both slots must hold the *same* signer object, or kit refuses to sign
-            // ("Multiple distinct signers were identified for address ...").
-            expect(call.authority).toBe(ownerAndBurnAuthority);
-            expect(call.permissionedBurnAuthority).toBe(ownerAndBurnAuthority);
         });
     });
 });

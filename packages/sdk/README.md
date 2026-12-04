@@ -198,7 +198,7 @@ where new supply is minted straight into an encrypted balance and burned from it
 
 > **Import path.** Everything below imports from the dedicated `@solana/mosaic-sdk/confidential` subpath — _not_ the package root. This subpath pulls in the `@solana/zk-sdk` WASM proof/crypto dependency, which is deliberately kept out of the root barrel so plain (non-confidential) imports stay lightweight.
 >
-> **Cluster requirement.** Confidential operations verify zero-knowledge proofs via the ZK ElGamal Proof Program, which must be live on the target cluster. In practice that means **devnet**: it is not always enabled on mainnet, and a stock local validator fails these flows (deposit returns `InvalidInstructionData`), which is why `pnpm test:integration` skips every confidential suite. Several operations span multiple transactions to set up and reclaim proof context-state accounts.
+> **Cluster requirement.** Confidential operations verify zero-knowledge proofs via the ZK ElGamal Proof Program, which must be live on the target cluster. In practice that means **devnet**: it is not always enabled on mainnet, and a stock local validator fails these flows (deposit returns `InvalidInstructionData`), which is why `pnpm test:integration` skips every confidential suite. Several operations span multiple transactions to set up and reclaim proof context-state accounts. Confidential mint and burn are the exception: each is one atomic version-1 transaction.
 >
 > **Memory.** `ConfidentialKeys` hold WASM-backed memory — call `freeConfidentialKeys(keys)` when you're done with them.
 >
@@ -403,17 +403,24 @@ registered supply pubkey before any proof is built; `keys` are the holder's acco
 keys. The `authority` signing these instructions is still the mint authority, which
 need not be the same wallet.
 
+**Mint and burn require [transaction version 1](#transaction-v1-simd-0385).** Each one is a single
+non-divisible transaction that carries the token instruction and its three proof-verify
+instructions together (about 2.5 KB, over the 1232-byte legacy/v0 limit). It lands or
+fails as a unit, funds no proof context-state accounts and leaves nothing to clean up,
+so no payer is needed for rent. Plan it with `version: 1` and set its resource limits
+with `estimateAndSetConfidentialResourceLimits` before signing, as described below.
+
 ```ts
 import {
     createConfidentialMintInstructionPlan,
     createConfidentialBurnInstructionPlan,
     createApplyConfidentialPendingBurnInstructionPlan,
+    planConfidentialInstructions,
 } from '@solana/mosaic-sdk/confidential';
 
 // Mint straight into a confidential (pending) balance — amount never appears in cleartext.
 const mint = await createConfidentialMintInstructionPlan({
     rpc,
-    payer: feePayer,
     mint: 'MintPubkey...',
     destinationToken: 'OwnerAta...',
     authority: mintAuthority,
@@ -424,13 +431,15 @@ const mint = await createConfidentialMintInstructionPlan({
 // Burn from the account's available confidential balance (authored by the owner).
 const burn = await createConfidentialBurnInstructionPlan({
     rpc,
-    payer: feePayer,
     mint: 'MintPubkey...',
     tokenAccount: 'OwnerAta...',
     authority: owner,
     amount: 200n,
     keys,
 });
+
+// Both are one transaction each, at version 1 only.
+const mintTx = await planConfidentialInstructions({ instructionPlan: mint, feePayer, version: 1 });
 
 // Apply the mint's accumulated pending burn into its confidential supply (mint authority),
 // re-syncing the decryptable supply in the same plan — see the warning below.
@@ -561,6 +570,8 @@ Messages are packed as version-0 transactions by default. Pass `version: 1` to p
 ```ts
 const plan = await planConfidentialInstructions({ instructionPlan: transfer, feePayer, version: 1 });
 ```
+
+Confidential mint and burn are version-1 only: their proofs are verified in the same transaction, which does not fit 1232 bytes, so planning them at version 0 fails with a capacity error. Every other operation works at either version.
 
 The version is an option rather than a global switch because it is a wire-compatibility choice that belongs to you: version 1 needs Agave ≥ 4.2.2 on the RPC, and wallet and multisig support varies. The `txv1` feature gate is live on mainnet, devnet and testnet; legacy and version-0 transactions keep working unchanged.
 
