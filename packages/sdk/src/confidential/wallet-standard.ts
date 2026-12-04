@@ -89,10 +89,10 @@ function extractSignature(result: unknown, message: Uint8Array): Uint8Array {
 }
 
 // `deriveConfidentialKeys` (`./keys.js`) always signs
-// `ConfidentialKeys.signerMessage(new Uint8Array(0))` — the wallet-only scheme
+// `ConfidentialKeys.signerMessage()` — the wallet-only scheme
 // has no seed, so this is the one and only canonical derivation message, not
 // just a prefix a seed gets appended to.
-const CANONICAL_MESSAGE = ZkConfidentialKeys.signerMessage(new Uint8Array(0));
+const CANONICAL_MESSAGE = ZkConfidentialKeys.signerMessage();
 
 /**
  * This module exists only to sign the confidential-balance key-derivation
