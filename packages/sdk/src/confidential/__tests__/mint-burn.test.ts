@@ -1,5 +1,5 @@
-import type { Address } from '@solana/kit';
-import { getAddressEncoder } from '@solana/kit';
+import type { Address, TransactionSigner } from '@solana/kit';
+import { createNoopSigner, getAddressEncoder } from '@solana/kit';
 import { createMockRpc, createMockSigner } from '../../__tests__/test-utils.js';
 import type { ConfidentialKeys } from '../keys.js';
 
@@ -448,6 +448,33 @@ describe('confidential burn (wrapper)', () => {
                 mint: MINT,
                 tokenAccount: SOURCE_TOKEN,
                 authority: BURN_AUTHORITY,
+                amount: '1',
+                keys: fakeKeys,
+                permissionedBurnAuthority: burnAuthoritySigner,
+            });
+
+            const arg = mockGetPermissionedConfidentialBurnInstructionPlan.mock.calls[0][0] as any;
+            expect(arg.authority).toBe(burnAuthoritySigner);
+            expect(arg.permissionedBurnAuthority).toBe(burnAuthoritySigner);
+        });
+
+        it('keeps the real burn-authority signer when the owner is a no-op signer object', async () => {
+            // A no-op signer object, not a bare address, stands in for the owner.
+            // The real signer for the same key must still win both slots, or the
+            // transaction is left without that key's signature. createMockSigner
+            // is itself a no-op signer, so a hand-rolled signer plays the real one.
+            const burnAuthoritySigner = {
+                address: BURN_AUTHORITY,
+                signTransactions: async (txs: readonly unknown[]) =>
+                    txs.map(() => ({ [BURN_AUTHORITY]: new Uint8Array(64) })),
+            } as unknown as TransactionSigner;
+            mockMintExtensions = [MINT_BURN_EXT, TRANSFER_MINT_EXT, PERMISSIONED_BURN_EXT];
+
+            await createConfidentialBurnInstructionPlan({
+                rpc: rpc as never,
+                mint: MINT,
+                tokenAccount: SOURCE_TOKEN,
+                authority: createNoopSigner(BURN_AUTHORITY),
                 amount: '1',
                 keys: fakeKeys,
                 permissionedBurnAuthority: burnAuthoritySigner,

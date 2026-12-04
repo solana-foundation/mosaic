@@ -12,7 +12,7 @@ import {
     getConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
     getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
 } from '@solana-program/token-2022/confidential';
-import { toSigner } from '../signers.js';
+import { resolveSigners, toSigner } from '../signers.js';
 import { getPermissionedBurnAuthorityFromMint } from '../transaction-util.js';
 import {
     getConfidentialTransferAccountElgamalPubkey,
@@ -153,24 +153,17 @@ export async function createConfidentialBurnInstructionPlan(input: {
                     `authority currently configured on the mint (it may have been rotated).`,
             );
         }
-        // Self-burn: the account owner is also the mint's configured burn
-        // authority, so both slots hold the same address. Kit refuses to sign a
-        // transaction that pairs a real signer with a noop signer for one address
-        // ("Multiple distinct signers were identified for address ..."), so
-        // collapse the two slots onto a single signer, preferring whichever side
-        // the caller supplied as a real signer.
-        if (providedAuthority.address === authoritySigner.address) {
-            const sharedAuthority = typeof input.authority === 'string' ? providedAuthority : authoritySigner;
-            return getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan({
-                ...commonArgs,
-                authority: sharedAuthority,
-                permissionedBurnAuthority: sharedAuthority,
-            });
-        }
-
+        // Self-burn: when the account owner is also the mint's configured burn
+        // authority, both slots hold the same address. Kit refuses to sign a
+        // transaction that pairs a real signer with a no-op signer for one address
+        // ("Multiple distinct signers were identified for address ..."), and a
+        // no-op signer alone leaves the signature empty. resolveSigners gives both
+        // slots one object, the real signer whichever slot it came in.
+        const [authority, burnAuthority] = resolveSigners(input.authority, input.permissionedBurnAuthority);
         return getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan({
             ...commonArgs,
-            permissionedBurnAuthority: providedAuthority,
+            authority,
+            permissionedBurnAuthority: burnAuthority,
         });
     }
 
