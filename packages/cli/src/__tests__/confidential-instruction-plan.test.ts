@@ -17,6 +17,7 @@ import {
     flattenPlan,
     findStrandedAccounts,
     isRetryableSendError,
+    outputPlannedMessages,
     PlanExecutionError,
     sendPlannedMessages,
     signSendConfirm,
@@ -325,5 +326,49 @@ describe('findStrandedAccounts', () => {
             ),
         );
         expect(findStrandedAccounts([buildMessage(feePayer)], [create])).toEqual([]);
+    });
+});
+
+describe('outputPlannedMessages', () => {
+    let log: jest.SpyInstance;
+    beforeEach(() => {
+        log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    });
+    afterEach(() => log.mockRestore());
+
+    it('estimates the limits of a single version-1 message before printing it', async () => {
+        const feePayer = await generateKeyPairSigner();
+        const { rpc } = fakeRpc({ statusesPerAttempt: [] });
+        const seen: unknown[] = [];
+        const estimateLimits: EstimateLimits = async message => {
+            seen.push(message);
+            return message;
+        };
+        await outputPlannedMessages(rpc, [buildMessage(feePayer)], 'b64', estimateLimits);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toHaveProperty('lifetimeConstraint.lastValidBlockHeight', LAST_VALID_BLOCK_HEIGHT);
+        expect(log).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a version-1 plan of several messages', async () => {
+        const feePayer = await generateKeyPairSigner();
+        const { rpc } = fakeRpc({ statusesPerAttempt: [] });
+        const estimateLimits: EstimateLimits = async message => message;
+        await expect(
+            outputPlannedMessages(rpc, [buildMessage(feePayer, 1), buildMessage(feePayer, 2)], 'b64', estimateLimits),
+        ).rejects.toThrow(/version-1 plan of 2 transactions/);
+        expect(log).not.toHaveBeenCalled();
+    });
+
+    it('prints every version-0 message with an index header', async () => {
+        const feePayer = await generateKeyPairSigner();
+        const { rpc } = fakeRpc({ statusesPerAttempt: [] });
+        await outputPlannedMessages(rpc, [buildMessage(feePayer, 1), buildMessage(feePayer, 2)], 'b64');
+        expect(log.mock.calls.map(([line]) => line)).toEqual([
+            '# transaction 1/2',
+            expect.any(String),
+            '# transaction 2/2',
+            expect.any(String),
+        ]);
     });
 });

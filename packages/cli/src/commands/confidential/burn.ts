@@ -52,7 +52,6 @@ export const burnCommand = new Command('burn')
             try {
                 const plan = await createConfidentialBurnInstructionPlan({
                     rpc,
-                    payer: signer,
                     mint,
                     tokenAccount,
                     authority: signer,
@@ -61,7 +60,14 @@ export const burnCommand = new Command('burn')
                     auditorElgamalPubkey: options.auditorElgamalPubkey as Address | undefined,
                     permissionedBurnAuthority,
                 });
-                const { signatures } = await sendOrOutputInstructionPlan(plan, signer, rpc, opts, spinner);
+                const { signatures } = await sendOrOutputInstructionPlan(
+                    plan,
+                    signer,
+                    rpc,
+                    // One version-1 transaction: the operation and its three proofs land or fail as a unit.
+                    { ...opts, txVersion: 1 },
+                    spinner,
+                );
                 spinner.succeed('Confidential burn complete!');
                 printResult('Confidential Burn Complete', mint, tokenAccount, signatures);
                 console.log(

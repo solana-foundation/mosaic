@@ -4,6 +4,7 @@ import {
     type InstructionPlan,
     type Rpc,
     type Address,
+    type GetLatestBlockhashApi,
     type Signature,
     type SolanaRpcApi,
     type TransactionMessageWithFeePayer,
@@ -20,9 +21,10 @@ import type { FullTransaction } from './types.js';
 
 /**
  * Confidential-transfer SDK builders return a kit `InstructionPlan` rather than a single
- * transaction message: several of them (configure, transfer, withdraw, mint, burn) span multiple
- * transactions, verifying zero-knowledge proofs into context-state accounts in setup transactions,
- * referencing them in the action, and reclaiming rent in a cleanup transaction. This module is the
+ * transaction message: several of them (configure, transfer, withdraw) span multiple transactions,
+ * verifying zero-knowledge proofs into context-state accounts in setup transactions, referencing
+ * them in the action, and reclaiming rent in a cleanup transaction. Mint and burn are one version-1
+ * transaction, with their proofs verified in the same transaction. This module is the
  * `InstructionPlan` counterpart to `sendOrOutputTransaction`: it plans the instructions into
  * transaction messages and either sends them in order, or prints them for `--raw-tx`.
  *
@@ -271,6 +273,31 @@ export async function sendPlannedMessages(
     return signatures;
 }
 
+/**
+ * Prints planned messages for `--raw-tx`, in order, each with an index header when there are
+ * several. With `estimateLimits` (version 1) only a single message can be printed: its limits are
+ * simulated before printing, while a later message's limits depend on the earlier ones landing.
+ */
+export async function outputPlannedMessages(
+    rpc: Rpc<GetLatestBlockhashApi>,
+    messages: PlannedMessage[],
+    rawTx: string,
+    estimateLimits?: EstimateLimits,
+): Promise<void> {
+    if (estimateLimits && messages.length > 1) {
+        throw new Error(
+            `--raw-tx cannot print this version-1 plan of ${messages.length} transactions: version-1 resource limits are set by simulating each transaction after the previous one landed.`,
+        );
+    }
+    const { value: bh } = await rpc.getLatestBlockhash().send();
+    for (let i = 0; i < messages.length; i++) {
+        const withLifetime = setTransactionMessageLifetimeUsingBlockhash(bh, messages[i]);
+        const withLimits = estimateLimits ? await estimateLimits(withLifetime) : withLifetime;
+        if (messages.length > 1) console.log(`# transaction ${i + 1}/${messages.length}`);
+        await outputRawTransaction(rawTx, withLimits as FullTransaction);
+    }
+}
+
 /** What {@link sendOrOutputInstructionPlan} reads from the global and per-command options. */
 export interface PlanSendOptions {
     rawTx?: string;
@@ -284,8 +311,10 @@ export interface PlanSendOptions {
  *
  * With `--raw-tx`, keys this process holds sign the printed transactions, including the ephemeral
  * context-state accounts a proof flow creates. The external signer still has to sign and send the
- * transactions in the printed order, before their blockhash expires. Version 1 can't be printed:
- * its resource limits come from simulating each transaction after the ones before it landed.
+ * transactions in the printed order, before their blockhash expires. A version-1 plan can be
+ * printed only when it is a single transaction (confidential mint and burn): its resource limits
+ * are simulated before printing. A longer one can't, since each transaction's limits come from
+ * simulating it after the ones before it landed.
  */
 export async function sendOrOutputInstructionPlan(
     instructionPlan: InstructionPlan,
@@ -294,12 +323,6 @@ export async function sendOrOutputInstructionPlan(
     { rawTx, txVersion = 0 }: PlanSendOptions,
     spinner: Ora,
 ): Promise<{ raw: boolean; signatures?: Signature[] }> {
-    if (rawTx && txVersion === 1) {
-        throw new Error(
-            '--raw-tx cannot be combined with --tx-version 1: version-1 resource limits are set by simulating each transaction at send time.',
-        );
-    }
-
     spinner.text = 'Planning transactions...';
     // Lazy import: pulls in the @solana/zk-sdk WASM dependency only when a confidential
     // operation actually runs, not for every `mosaic` command.
@@ -308,20 +331,15 @@ export async function sendOrOutputInstructionPlan(
     const plan = await planConfidentialInstructions({ instructionPlan, feePayer, version: txVersion });
     const messages = flattenPlan(plan);
 
-    if (rawTx) {
-        const { value: bh } = await rpc.getLatestBlockhash().send();
-        for (let i = 0; i < messages.length; i++) {
-            const withLifetime = setTransactionMessageLifetimeUsingBlockhash(bh, messages[i]);
-            if (messages.length > 1) console.log(`# transaction ${i + 1}/${messages.length}`);
-            await outputRawTransaction(rawTx, withLifetime as FullTransaction);
-        }
-        return { raw: true };
-    }
-
     const estimateLimits: EstimateLimits | undefined =
         txVersion === 1
             ? message => estimateAndSetConfidentialResourceLimits({ rpc, transactionMessage: message })
             : undefined;
+
+    if (rawTx) {
+        await outputPlannedMessages(rpc, messages, rawTx, estimateLimits);
+        return { raw: true };
+    }
 
     const signatures = await sendPlannedMessages(rpc, messages, { estimateLimits }, i => {
         spinner.text =

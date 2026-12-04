@@ -51,7 +51,6 @@ export const mintCommand = new Command('mint')
             try {
                 const plan = await createConfidentialMintInstructionPlan({
                     rpc,
-                    payer: feePayer,
                     mint,
                     destinationToken,
                     authority,
@@ -59,7 +58,14 @@ export const mintCommand = new Command('mint')
                     supplyKeys,
                     auditorElgamalPubkey: options.auditorElgamalPubkey as Address | undefined,
                 });
-                const { raw, signatures } = await sendOrOutputInstructionPlan(plan, feePayer, rpc, opts, spinner);
+                const { raw, signatures } = await sendOrOutputInstructionPlan(
+                    plan,
+                    feePayer,
+                    rpc,
+                    // One version-1 transaction: the operation and its three proofs land or fail as a unit.
+                    { ...opts, txVersion: 1 },
+                    spinner,
+                );
                 if (raw) return;
                 spinner.succeed('Confidential mint complete!');
                 printResult('Confidential Mint Complete', mint, destinationToken, signatures);
