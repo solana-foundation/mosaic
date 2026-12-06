@@ -780,3 +780,81 @@ describe('rate-bearing extensions', () => {
         expect(() => JSON.stringify(dashboardData)).not.toThrow();
     });
 });
+
+describe('transfer hook', () => {
+    // An unset OptionalNonZeroPubkey decodes as the all-zero key
+    const zeroAddress = '11111111111111111111111111111111' as Address;
+    const hookProgram = address('FpkgZNfydbXDX7mXAjZCHwKngPnkSJkJAkkSd7Ffmw3t');
+
+    const mockHookMint = (hook: { authority: Address; programId: Address }) => ({
+        data: {
+            supply: 0n,
+            decimals: 6,
+            isInitialized: true,
+            mintAuthority: { __option: 'Some', value: mockAuthority },
+            freezeAuthority: { __option: 'None' },
+            extensions: { __option: 'Some', value: [{ __kind: 'TransferHook', ...hook }] },
+        },
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        (fetchEncodedAccount as jest.Mock).mockResolvedValue({
+            exists: true,
+            programAddress: TOKEN_2022_PROGRAM_ADDRESS,
+            data: new Uint8Array(100),
+        });
+    });
+
+    it('reports an inactive hook as a null program id', async () => {
+        (decodeMint as jest.Mock).mockReturnValue(mockHookMint({ authority: mockAuthority, programId: zeroAddress }));
+
+        const result = await inspectToken(mockRpc, mockMintAddress);
+
+        expect(result.transferHook).toEqual({ programId: null, authority: mockAuthority });
+        expect(result.authorities.transferHookAuthority).toBe(mockAuthority);
+        const ext = result.extensions.find(e => e.name === 'TransferHook');
+        expect(ext?.details).toEqual({ authority: mockAuthority, programId: null });
+
+        const dashboard = inspectionResultToDashboardData(result);
+        expect(dashboard.transferHookProgramId).toBeUndefined();
+        expect(dashboard.transferHookAuthority).toBe(mockAuthority);
+    });
+
+    it('decodes an active hook program id', async () => {
+        (decodeMint as jest.Mock).mockReturnValue(mockHookMint({ authority: mockAuthority, programId: hookProgram }));
+
+        const result = await inspectToken(mockRpc, mockMintAddress);
+
+        expect(result.transferHook).toEqual({ programId: hookProgram, authority: mockAuthority });
+        expect(inspectionResultToDashboardData(result).transferHookProgramId).toBe(hookProgram);
+    });
+
+    it('reports a revoked hook authority as null', async () => {
+        (decodeMint as jest.Mock).mockReturnValue(mockHookMint({ authority: zeroAddress, programId: hookProgram }));
+
+        const result = await inspectToken(mockRpc, mockMintAddress);
+
+        expect(result.transferHook).toEqual({ programId: hookProgram, authority: null });
+        expect(result.authorities.transferHookAuthority).toBeNull();
+        expect(inspectionResultToDashboardData(result).transferHookAuthority).toBeUndefined();
+    });
+
+    it('leaves transferHook undefined for a mint without the extension', async () => {
+        (decodeMint as jest.Mock).mockReturnValue({
+            data: {
+                supply: 0n,
+                decimals: 6,
+                isInitialized: true,
+                mintAuthority: { __option: 'None' },
+                freezeAuthority: { __option: 'None' },
+                extensions: { __option: 'None' },
+            },
+        });
+
+        const result = await inspectToken(mockRpc, mockMintAddress);
+
+        expect(result.transferHook).toBeUndefined();
+        expect(result.authorities.transferHookAuthority).toBeUndefined();
+    });
+});

@@ -8,9 +8,7 @@ import {
     type Address,
     type Commitment,
 } from '@solana/kit';
-import { TOKEN_2022_PROGRAM_ADDRESS, decodeMint } from '@solana-program/token-2022';
-import { fetchEncodedAccount } from '@solana/accounts';
-import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
+import { inspectToken } from '@solana/mosaic-sdk';
 import { BUILTIN_CLUSTERS, getConfiguredNetwork, getEnvRpcUrl } from './network';
 
 /**
@@ -124,85 +122,29 @@ export function createRpcSubscriptions(rpcUrl?: string): RpcSubscriptions<Solana
 }
 
 /**
- * Fetches current authorities for a token mint
+ * Fetches current authorities for a token mint, decoded by the SDK's `inspectToken`.
+ * Unset or revoked authorities are `undefined`.
  * @param mintAddress - The mint address to fetch authorities for
  * @param rpcUrl - Optional RPC URL
  * @returns Promise with current authorities
  */
 export async function getTokenAuthorities(mintAddress: string, rpcUrl?: string): Promise<TokenAuthorities> {
-    const rpc = createRpcClient(rpcUrl);
-
-    // Fetch account using @solana/kit like inspect-mint does
-    const mintAddressTyped = mintAddress as Address;
-    const encodedAccount = await fetchEncodedAccount(rpc, mintAddressTyped);
-
-    if (!encodedAccount.exists) {
-        throw new Error('Mint account not found');
-    }
-
-    // Check if this is a Token-2022 mint
-    if (encodedAccount.programAddress !== TOKEN_2022_PROGRAM_ADDRESS) {
-        throw new Error(`Not a Token-2022 mint (owner: ${encodedAccount.programAddress})`);
-    }
-
-    // Decode mint data using `@solana-program/token-2022`'s `decodeMint`
-    const decodedMint = decodeMint(encodedAccount);
-
-    // Extract basic authorities
-    const authorities: TokenAuthorities = {
-        mintAuthority:
-            decodedMint.data.mintAuthority?.__option === 'Some' ? decodedMint.data.mintAuthority.value : undefined,
-        freezeAuthority:
-            decodedMint.data.freezeAuthority?.__option === 'Some' ? decodedMint.data.freezeAuthority.value : undefined,
+    const { authorities, transferHook } = await inspectToken(
+        createRpcClient(rpcUrl),
+        mintAddress as Address,
+        getCommitment(),
+    );
+    return {
+        mintAuthority: authorities.mintAuthority ?? undefined,
+        freezeAuthority: authorities.freezeAuthority ?? undefined,
+        metadataAuthority: authorities.metadataAuthority ?? undefined,
+        pausableAuthority: authorities.pausableAuthority ?? undefined,
+        confidentialBalancesAuthority: authorities.confidentialBalancesAuthority ?? undefined,
+        permanentDelegateAuthority: authorities.permanentDelegateAuthority ?? undefined,
+        scaledUiAmountAuthority: authorities.scaledUiAmountAuthority ?? undefined,
+        transferHookAuthority: transferHook?.authority ?? undefined,
+        transferHookProgramId: transferHook?.programId ?? undefined,
     };
-
-    // Extract extension authorities
-    if (decodedMint.data.extensions && decodedMint.data.extensions.__option === 'Some') {
-        for (const ext of decodedMint.data.extensions.value) {
-            if (!ext.__kind) continue;
-
-            switch (ext.__kind) {
-                case 'TokenMetadata':
-                    if ('updateAuthority' in ext && ext.updateAuthority) {
-                        authorities.metadataAuthority =
-                            ext.updateAuthority.__option === 'Some' ? ext.updateAuthority.value : undefined;
-                    }
-                    break;
-                case 'PermanentDelegate':
-                    if ('delegate' in ext) {
-                        authorities.permanentDelegateAuthority = ext.delegate;
-                    }
-                    break;
-                case 'ConfidentialTransferMint':
-                    if ('authority' in ext && ext.authority) {
-                        authorities.confidentialBalancesAuthority =
-                            ext.authority.__option === 'Some' ? ext.authority.value : undefined;
-                    }
-                    break;
-                case 'PausableConfig':
-                    if ('authority' in ext && ext.authority) {
-                        authorities.pausableAuthority =
-                            ext.authority.__option === 'Some' ? ext.authority.value : undefined;
-                    }
-                    break;
-                case 'ScaledUiAmountConfig':
-                    if ('authority' in ext && ext.authority) {
-                        authorities.scaledUiAmountAuthority = ext.authority;
-                    }
-                    break;
-                case 'TransferHook':
-                    if ('authority' in ext && ext.authority !== SYSTEM_PROGRAM_ADDRESS) {
-                        authorities.transferHookAuthority = ext.authority;
-                    }
-                    if ('programId' in ext && ext.programId !== SYSTEM_PROGRAM_ADDRESS) {
-                        authorities.transferHookProgramId = ext.programId;
-                    }
-                    break;
-            }
-        }
-    }
-
-    return authorities;
 }
 
 /**

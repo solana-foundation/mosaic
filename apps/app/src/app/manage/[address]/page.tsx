@@ -171,11 +171,28 @@ function ManageTokenConnected({ address }: { address: string }) {
 
             // Live on-chain extension rates, fetched in parallel; a failure keeps the persisted values
             const dashboardReadStartedAt = Date.now();
-            const dashboardDataPromise = getTokenDashboardData(rpc, foundToken.address as Address).catch(() => null);
+            let dashboardError: unknown;
+            const dashboardDataPromise = getTokenDashboardData(rpc, foundToken.address as Address).catch(error => {
+                dashboardError = error;
+                return null;
+            });
             // Applied on both paths below, so a successful rate read isn't lost to a failed extension read
             const applyDashboardData = async (): Promise<void> => {
                 const dashboardData = await dashboardDataPromise;
-                if (!dashboardData) return;
+                if (!dashboardData) {
+                    // Flag the transfer hook state so its card offers a retry instead of loading forever
+                    updateExtensionField(foundToken.address as string, 'transferHook', {
+                        error: humanizeError(dashboardError, 'Failed to load transfer hook state'),
+                    });
+                    return;
+                }
+                // Chain data is authoritative here: no local fallback, or a revoked
+                // authority would keep showing the stale address.
+                foundToken.transferHookAuthority = dashboardData.transferHookAuthority;
+                foundToken.transferHookProgramId = dashboardData.transferHookProgramId;
+                // The locally stored token never carries the hook program id, so the
+                // extensions panel reads it from the store, synced only from chain data.
+                syncTransferHookProgramId(foundToken.address as string, dashboardData.transferHookProgramId ?? null);
                 foundToken.transferFeeBasisPoints = dashboardData.transferFeeBasisPoints;
                 foundToken.transferFeeMaximum = dashboardData.transferFeeMaximum;
                 foundToken.interestRate = dashboardData.interestRate;
@@ -206,20 +223,9 @@ function ManageTokenConnected({ address }: { address: string }) {
                         authorities.permanentDelegateAuthority || foundToken.permanentDelegateAuthority;
                     foundToken.scaledUiAmountAuthority =
                         authorities.scaledUiAmountAuthority || foundToken.scaledUiAmountAuthority;
-                    // Chain data is authoritative here: no local fallback, or a revoked
-                    // authority would keep showing the stale address.
-                    foundToken.transferHookAuthority = authorities.transferHookAuthority;
-                    foundToken.transferHookProgramId = authorities.transferHookProgramId;
-                    // The locally stored token never carries the hook program id, so the
-                    // extensions panel reads it from the store, synced only from chain data.
-                    syncTransferHookProgramId(foundToken.address as string, authorities.transferHookProgramId ?? null);
-                } catch (error) {
+                } catch {
                     // If authority fetch fails, continue with existing token data
                     // Authorities may not be available if token doesn't exist on this network.
-                    // Flag the transfer hook state so its card offers a retry instead of loading forever.
-                    updateExtensionField(foundToken.address as string, 'transferHook', {
-                        error: humanizeError(error, 'Failed to load transfer hook state'),
-                    });
                 }
 
                 await applyDashboardData();
