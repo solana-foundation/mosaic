@@ -28,7 +28,7 @@
         "test:integration": "node ../sdk/src/scripts/test-with-validator.js",
         "lint": "eslint src --ext .ts",
         "lint:fix": "eslint src --ext .ts --fix",
-        "type-check": "tsc --noEmit",
+        "type-check": "tsc -p tsconfig.test.json",
         "clean": "rm -rf dist"
     },
     "dependencies": {

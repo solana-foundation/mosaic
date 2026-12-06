@@ -1,0 +1,13 @@
+{
+    // Type-checks the jest tests, which tsconfig.json leaves out of the build. ts-jest only
+    // transpiles them (isolatedModules), so without this a type error in a test goes unnoticed.
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "composite": false,
+        "declaration": false,
+        "declarationMap": false
+    },
+    "include": ["src/**/*"],
+    "exclude": ["dist", "node_modules"]
+}
