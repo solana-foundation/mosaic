@@ -149,6 +149,22 @@ mosaic force-burn \
 mosaic inspect-mint --mint-address <mint>
 ```
 
+### Transfer hook
+
+For mints created with the TransferHook extension. `set` and `clear` are signed by the transfer hook authority (`--keypair`, or `--authority` with `--raw-tx`).
+
+```bash
+# Point the hook at a program. Token-2022 does not check the program id:
+# every transfer of the mint will call it, so a wrong one blocks transfers.
+mosaic transfer-hook set --mint-address <mint> --program-id <program-id>
+
+# Detach the program, leaving the extension on the mint but inactive
+mosaic transfer-hook clear --mint-address <mint>
+
+# Print the hook program id (or "inactive") and the hook authority
+mosaic transfer-hook show --mint-address <mint>
+```
+
 ### ABL (Address-Based Lists)
 
 ```bash
