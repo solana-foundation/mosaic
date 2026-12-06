@@ -3,6 +3,7 @@ import type { ConfidentialBalancesConfig } from '../issuance/create-mint.js';
 import type { Rpc, Address, SolanaRpcApi, TransactionSigner } from '@solana/kit';
 import type { FullTransaction } from '../transaction-util.js';
 import { createNoopSigner } from '@solana/kit';
+import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
 import { Mode } from '@solana/token-acl-gate-sdk';
 import { ABL_PROGRAM_ID } from '../abl/utils.js';
 import { getCreateConfigInstructions } from '../token-acl/create-config.js';
@@ -15,7 +16,8 @@ import { buildFullTransaction } from '../build-transaction.js';
 
 /**
  * Creates a transaction to initialize a new tokenized security mint on Solana.
- * Matches the stablecoin template extensions, plus Scaled UI Amount.
+ * Matches the stablecoin template extensions, plus Scaled UI Amount, Permissioned Burn and,
+ * when `enableTransferHook` is set, Transfer Hook.
  */
 export const createTokenizedSecurityInitTransaction = async (
     rpc: Rpc<SolanaRpcApi>,
@@ -45,6 +47,12 @@ export const createTokenizedSecurityInitTransaction = async (
             newMultiplierEffectiveTimestamp?: bigint | number;
             newMultiplier?: number;
         };
+        // Transfer Hook configuration. Not added unless `enableTransferHook` is set. Omitting
+        // transferHookProgramId initializes the extension inactive (no hook program); the
+        // authority can set one later via UpdateTransferHook.
+        enableTransferHook?: boolean;
+        transferHookAuthority?: Address;
+        transferHookProgramId?: Address;
     },
 ): Promise<FullTransaction> => {
     const mintSigner = typeof mint === 'string' ? createNoopSigner(mint) : mint;
@@ -92,6 +100,17 @@ export const createTokenizedSecurityInitTransaction = async (
         options?.scaledUiAmount?.newMultiplierEffectiveTimestamp ?? 0n,
         options?.scaledUiAmount?.newMultiplier ?? options?.scaledUiAmount?.multiplier ?? 1,
     );
+
+    // Add Transfer Hook extension. If transferHookProgramId is omitted, initialize it with the
+    // all-zero address, which Token-2022 stores as None: the mint reserves TransferHook space
+    // and can adopt a hook program later without recreating the mint. InitializeTransferHook
+    // needs no authority signature, so any authority Address works here.
+    if (options?.enableTransferHook) {
+        tokenBuilder = tokenBuilder.withTransferHook({
+            authority: options.transferHookAuthority || mintAuthorityAddress,
+            programId: options.transferHookProgramId ?? SYSTEM_PROGRAM_ADDRESS,
+        });
+    }
 
     const instructions = await tokenBuilder.buildInstructions({
         rpc,

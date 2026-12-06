@@ -11,6 +11,7 @@ import {
     sendAndConfirmTransactionFactory,
     assertIsTransactionWithBlockhashLifetime,
     getSignatureFromTransaction,
+    isAddress,
 } from '@solana/kit';
 import { findListConfigPda } from '@solana/token-acl-gate-sdk';
 import { findMintConfigPda } from '@solana/token-acl-sdk';
@@ -32,6 +33,17 @@ interface TokenizedSecuritiesOptions {
     scaledUiAmountAuthority?: string;
     enableSrfc37?: boolean;
     mintKeypair?: string;
+    enableTransferHook?: boolean;
+    transferHookProgramId?: string;
+    transferHookAuthority?: string;
+}
+
+function parseAddress(value: string, flag: string): Address {
+    const trimmed = value.trim();
+    if (!isAddress(trimmed)) {
+        throw new Error(`${flag} must be a valid Solana address`);
+    }
+    return trimmed;
 }
 
 export const createTokenizedSecurityCommand = new Command('tokenized-security')
@@ -60,6 +72,18 @@ export const createTokenizedSecurityCommand = new Command('tokenized-security')
     .option('--mint-keypair <path>', 'Path to mint keypair file (generates new one if not provided)')
     .option('--scaled-ui-amount-authority <address>', 'Scaled UI amount authority address (defaults to mint authority)')
     .option('--enable-srfc37 <boolean>', 'Enable SRFC-37 (defaults to false)', false)
+    .option(
+        '--enable-transfer-hook',
+        'Add the Transfer Hook extension, inactive (no hook program) unless --transfer-hook-program-id is given',
+    )
+    .option(
+        '--transfer-hook-program-id <address>',
+        'Transfer hook program id (implies --enable-transfer-hook). Transfers then need the hook program to be deployed and its extra accounts resolved',
+    )
+    .option(
+        '--transfer-hook-authority <address>',
+        'Transfer hook authority address (defaults to mint authority; requires the transfer hook)',
+    )
     .showHelpAfterError()
     .configureHelp({
         sortSubcommands: true,
@@ -104,6 +128,21 @@ export const createTokenizedSecurityCommand = new Command('tokenized-security')
             const permanentDelegateAuthority = (options.permanentDelegateAuthority || mintAuthority) as Address;
             const permissionedBurnAuthority = (options.permissionedBurnAuthority || mintAuthority) as Address;
             const scaledUiAmountAuthority = (options.scaledUiAmountAuthority || mintAuthority) as Address;
+
+            const transferHookProgramId = options.transferHookProgramId
+                ? parseAddress(options.transferHookProgramId, '--transfer-hook-program-id')
+                : undefined;
+            const enableTransferHook = !!options.enableTransferHook || transferHookProgramId !== undefined;
+            if (options.transferHookAuthority && !enableTransferHook) {
+                throw new Error(
+                    '--transfer-hook-authority requires --enable-transfer-hook or --transfer-hook-program-id',
+                );
+            }
+            const transferHookAuthority = enableTransferHook
+                ? options.transferHookAuthority
+                    ? parseAddress(options.transferHookAuthority, '--transfer-hook-authority')
+                    : mintAuthority
+                : undefined;
             spinner.text = 'Building transaction...';
 
             const transaction = await createTokenizedSecurityInitTransaction(
@@ -128,6 +167,9 @@ export const createTokenizedSecurityCommand = new Command('tokenized-security')
                         multiplier,
                     },
                     enableSrfc37: options.enableSrfc37,
+                    enableTransferHook,
+                    transferHookAuthority,
+                    transferHookProgramId,
                 },
             );
 
@@ -172,6 +214,9 @@ export const createTokenizedSecurityCommand = new Command('tokenized-security')
             console.log(`   ${chalk.bold('Confidential Balances Authority:')} ${confidentialBalancesAuthority}`);
             console.log(`   ${chalk.bold('Permanent Delegate Authority:')} ${permanentDelegateAuthority}`);
             console.log(`   ${chalk.bold('Permissioned Burn Authority:')} ${permissionedBurnAuthority}`);
+            if (transferHookAuthority) {
+                console.log(`   ${chalk.bold('Transfer Hook Authority:')} ${transferHookAuthority}`);
+            }
 
             console.log(chalk.cyan('🧩 Token Extensions:'));
             console.log(`   ${chalk.green('✓')} Metadata`);
@@ -181,6 +226,11 @@ export const createTokenizedSecurityCommand = new Command('tokenized-security')
             console.log(`   ${chalk.green('✓')} Permanent Delegate`);
             console.log(`   ${chalk.green('✓')} Permissioned Burn`);
             console.log(`   ${chalk.green('✓')} Scaled UI Amount (multiplier=${multiplier})`);
+            if (enableTransferHook) {
+                console.log(
+                    `   ${chalk.green('✓')} Transfer Hook (${transferHookProgramId ? `program=${transferHookProgramId}` : 'inactive'})`,
+                );
+            }
 
             if (options.uri) {
                 console.log(`${chalk.bold('Metadata URI:')} ${options.uri}`);

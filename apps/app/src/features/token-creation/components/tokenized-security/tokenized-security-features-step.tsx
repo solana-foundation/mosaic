@@ -7,6 +7,8 @@ import { TokenizedSecurityOptions } from '@/types/token';
 import { ShieldCheck, ShieldX, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConfidentialBalancesConfig } from '../confidential-balances-config';
+import { TransferHookConfig } from '../transfer-hook-config';
+import { Checkbox } from '@/components/ui/checkbox';
 
 interface TokenizedSecurityFeaturesStepProps {
     options: TokenizedSecurityOptions;
@@ -125,6 +127,41 @@ export function TokenizedSecurityFeaturesStep({ options, onInputChange }: Tokeni
                 options={options}
                 onInputChange={(field, value) => onInputChange(field as keyof TokenizedSecurityOptions, value)}
             />
+
+            {/* Optional Transfer Hook. Off by default so the mint is unchanged unless asked for. */}
+            <Card className="py-4 rounded-3xl">
+                <CardContent>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                        <Checkbox
+                            checked={!!options.enableTransferHook}
+                            onCheckedChange={checked => {
+                                onInputChange('enableTransferHook', !!checked);
+                                // Default to inactive: a live hook makes every transfer depend on the hook
+                                // program and its extra accounts, so attaching one is a deliberate choice.
+                                if (checked) {
+                                    onInputChange('transferHookInactive', true);
+                                    onInputChange('transferHookProgramId', '');
+                                }
+                            }}
+                        />
+                        <span className="text-sm">
+                            Add Transfer Hook
+                            <span className="block text-xs text-muted-foreground">
+                                Reserves the Transfer Hook extension so a hook program (e.g. transfer restrictions or
+                                compliance checks) can be attached later without recreating the mint.
+                            </span>
+                        </span>
+                    </label>
+                </CardContent>
+            </Card>
+            {options.enableTransferHook && (
+                <TransferHookConfig
+                    idPrefix="tokenized-security"
+                    className="rounded-3xl"
+                    options={options}
+                    onInputChange={(field, value) => onInputChange(field as keyof TokenizedSecurityOptions, value)}
+                />
+            )}
         </div>
     );
 }

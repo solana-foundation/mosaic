@@ -139,6 +139,12 @@ export interface TokenizedSecurityOptions {
     confidentialBalancesPolicy?: ConfidentialPolicy;
     auditorElgamalPubkey?: string;
     multiplier?: string; // Scaled UI Amount multiplier
+    // Transfer Hook configuration (optional extension). When transferHookInactive is true the
+    // extension is initialized with no hook program and transferHookProgramId is ignored.
+    enableTransferHook?: boolean;
+    transferHookInactive?: boolean;
+    transferHookProgramId?: string;
+    transferHookAuthority?: string;
     rpcUrl?: string;
 }
 
@@ -165,6 +171,9 @@ export interface TokenizedSecurityCreationResult {
         confidentialBalancesPolicy?: ConfidentialPolicy;
         auditorElgamalPubkey?: string;
         multiplier: number;
+        /** Set only when the transfer hook was enabled with a program; absent when inactive. */
+        transferHookProgramId?: string;
+        transferHookAuthority?: string;
         extensions: string[];
     };
 }
