@@ -5,6 +5,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { WarningText } from '@/components/ui/warning-text';
 import { TokenDisplay } from '@/types/token';
 import { updateTokenAuthority, removeTokenAuthority } from '@/features/token-management/lib/authority';
+import { checkTransferHookProgram } from '@/features/token-management/lib/transfer-hook';
+import { useTransferHookState } from '@/stores/token-extension-store';
 import { getRpcUrl, getTokenAuthorities, type TokenAuthorities as BlockchainAuthorities } from '@/lib/solana/rpc';
 import { AuthorityType } from '@solana-program/token-2022';
 import { isAddress } from '@solana/kit';
@@ -169,6 +171,30 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
 
     // Use the connector signer hook which provides a kit-compatible transaction signer
     const transactionSendingSigner = useConnectorSigner();
+
+    // The hook program revoking the transfer hook authority would lock in. The store tracks it from
+    // chain and from attaches made in the Extensions tab; fall back to the token's copy until it loads.
+    const { programId: storedHookProgramId, loaded: isHookProgramLoaded } = useTransferHookState(token.address);
+    const hookProgramId = isHookProgramLoaded ? storedHookProgramId : (token.transferHookProgramId ?? null);
+    // Set when the attached hook program would fail transfers today (checked as the revoke dialog opens)
+    const [hookProgramProblem, setHookProgramProblem] = useState<string | null>(null);
+
+    const checkHookProgramBeforeRevoke = async () => {
+        setHookProgramProblem(null);
+        if (!token.address || !hookProgramId) return;
+        try {
+            const check = await checkTransferHookProgram({ mint: token.address, programId: hookProgramId, rpcUrl });
+            if (check.program !== 'executable') {
+                setHookProgramProblem('No executable program is deployed at the attached hook address.');
+            } else if (check.validationAccount.status !== 'initialized') {
+                setHookProgramProblem(
+                    "The hook program has not initialised this token's extra-account-metas validation account.",
+                );
+            }
+        } catch {
+            // Advisory only: the irreversibility warning stands on its own if the check can't run
+        }
+    };
 
     // Fetch current authorities from blockchain
     useEffect(() => {
@@ -424,7 +450,13 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                                         >
                                             Edit
                                         </Button>
-                                        <AlertDialog>
+                                        <AlertDialog
+                                            onOpenChange={open => {
+                                                if (open && authority.role === AuthorityType.TransferHookProgramId) {
+                                                    void checkHookProgramBeforeRevoke();
+                                                }
+                                            }}
+                                        >
                                             <AlertDialogTrigger asChild>
                                                 <Button
                                                     variant="outline"
@@ -462,6 +494,31 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                                                                 never be frozen or unfrozen.
                                                             </span>
                                                         )}
+                                                        {authority.role === AuthorityType.TransferHookProgramId &&
+                                                            (hookProgramId ? (
+                                                                <span className="block mt-2 text-red-600 dark:text-red-400">
+                                                                    Warning: this token&apos;s transfer hook is set to{' '}
+                                                                    <span className="font-mono break-all">
+                                                                        {hookProgramId}
+                                                                    </span>
+                                                                    . Once you revoke this authority the hook can never
+                                                                    be changed or cleared: every transfer of this token
+                                                                    will call that program, forever.
+                                                                    {hookProgramProblem && (
+                                                                        <span className="block mt-2 font-semibold">
+                                                                            {hookProgramProblem} Transfers of this token
+                                                                            currently fail. Revoking now makes that
+                                                                            permanent.
+                                                                        </span>
+                                                                    )}
+                                                                </span>
+                                                            ) : (
+                                                                <span className="block mt-2 text-red-600 dark:text-red-400">
+                                                                    Warning: no hook program is attached. Revoking this
+                                                                    authority keeps the transfer hook inactive forever;
+                                                                    no program can ever be attached.
+                                                                </span>
+                                                            ))}
                                                     </AlertDialogDescription>
                                                 </AlertDialogHeader>
                                                 <AlertDialogFooter>

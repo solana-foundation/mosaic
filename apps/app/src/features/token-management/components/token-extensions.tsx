@@ -9,16 +9,27 @@ import { Switch } from '@/components/ui/switch';
 import { AmountInput } from '@/components/shared/form/amount-input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
-import { HelpCircle } from 'lucide-react';
+import { AlertTriangle, HelpCircle } from 'lucide-react';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
     useTokenExtensionStore,
     usePauseState,
     useScaledUiAmountState,
     useTransferHookState,
 } from '@/stores/token-extension-store';
-import { isAddress } from '@solana/kit';
 import { resolveScaledUiMultiplier } from '@solana/mosaic-sdk';
 import { formatInterestRate, formatScaledUiMultiplier, formatTransferFee } from '@/lib/token/extension-rates';
+import { checkTransferHookProgram, getTransferHookProgramIdError } from '@/features/token-management/lib/transfer-hook';
+import { humanizeError } from '@/lib/errors';
 
 interface TokenExtensionsProps {
     token: TokenDisplay;
@@ -168,6 +179,12 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
     // stale prop on unmount).
     const [showTransferHookEditor, setShowTransferHookEditor] = useState(false);
     const [newTransferHookProgramId, setNewTransferHookProgramId] = useState<string>('');
+    // Pre-attach check of the hook program (HOO-1963): in flight, and the problems awaiting confirmation
+    const [isCheckingHookProgram, setIsCheckingHookProgram] = useState(false);
+    const [unverifiedHookProgram, setUnverifiedHookProgram] = useState<{
+        programId: string;
+        problems: string[];
+    } | null>(null);
 
     // Get pause state from centralized store
     const { isPaused, isUpdating: isPauseUpdating, error: pauseError } = usePauseState(token.address);
@@ -281,14 +298,67 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
             });
             return;
         }
-        if (!clear && !isAddress(trimmedValue)) {
-            updateExtensionField(token.address, 'transferHook', { error: 'Enter a valid Solana address' });
+        if (clear) {
+            await submitTransferHookProgram(null);
             return;
         }
 
+        const programIdError = getTransferHookProgramIdError(trimmedValue);
+        if (programIdError) {
+            updateExtensionField(token.address, 'transferHook', { error: programIdError });
+            return;
+        }
+
+        // Token-2022 calls the hook on every transfer, so check the program before attaching it:
+        // block an account that can never be a program, and ask before attaching one that isn't ready.
+        updateExtensionField(token.address, 'transferHook', { error: null });
+        setIsCheckingHookProgram(true);
+        const problems: string[] = [];
+        try {
+            const check = await checkTransferHookProgram({
+                mint: token.address,
+                programId: trimmedValue,
+                rpcUrl: cluster?.url,
+            });
+            if (check.program === 'not-executable') {
+                updateExtensionField(token.address, 'transferHook', {
+                    error: 'This address is an account, not an executable program. Attaching it would make every transfer of this token fail.',
+                });
+                return;
+            }
+            if (check.program === 'missing') {
+                problems.push(
+                    'No program is deployed at this address on the current network. Every transfer of this token will fail until one is.',
+                );
+            } else if (check.validationAccount.status === 'missing') {
+                problems.push(
+                    `The program has not initialised its extra-account-metas validation account for this token (${check.validationAccount.address}). Transfers will fail until it is initialised under this program.`,
+                );
+            } else if (check.validationAccount.status === 'wrong-owner') {
+                problems.push(
+                    `The extra-account-metas validation account for this token (${check.validationAccount.address}) exists but is not owned by this program. Transfers will fail.`,
+                );
+            }
+        } catch (error) {
+            problems.push(`The program could not be checked: ${humanizeError(error)}`);
+        } finally {
+            setIsCheckingHookProgram(false);
+        }
+
+        if (problems.length > 0) {
+            setUnverifiedHookProgram({ programId: trimmedValue, problems });
+            return;
+        }
+        await submitTransferHookProgram(trimmedValue);
+    };
+
+    // Sends the transfer hook update: attach `programId`, or detach the current program when null
+    const submitTransferHookProgram = async (programId: string | null) => {
+        if (!token.address || !transactionSendingSigner) return;
+
         const success = await updateTransferHookProgram(
             token.address,
-            { programId: clear ? null : trimmedValue, rpcUrl: cluster?.url },
+            { programId, rpcUrl: cluster?.url },
             transactionSendingSigner,
         );
 
@@ -371,7 +441,7 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
                                                         placeholder="Enter the program address..."
                                                         value={newTransferHookProgramId}
                                                         onChange={e => setNewTransferHookProgramId(e.target.value)}
-                                                        disabled={isTransferHookUpdating}
+                                                        disabled={isTransferHookUpdating || isCheckingHookProgram}
                                                         className="w-full h-10 rounded-xl border border-input bg-background px-3 py-2 text-sm font-mono ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                                                     />
                                                     <p className="text-xs text-muted-foreground">
@@ -390,10 +460,16 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
                                                         className="h-10 px-4 rounded-xl"
                                                         onClick={() => handleSaveTransferHook(false)}
                                                         disabled={
-                                                            isTransferHookUpdating || !newTransferHookProgramId.trim()
+                                                            isTransferHookUpdating ||
+                                                            isCheckingHookProgram ||
+                                                            !newTransferHookProgramId.trim()
                                                         }
                                                     >
-                                                        {isTransferHookUpdating ? 'Saving...' : 'Save'}
+                                                        {isCheckingHookProgram
+                                                            ? 'Checking program...'
+                                                            : isTransferHookUpdating
+                                                              ? 'Saving...'
+                                                              : 'Save'}
                                                     </Button>
                                                     <Button
                                                         variant="outline"
@@ -401,7 +477,9 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
                                                         className="h-10 px-4 rounded-xl"
                                                         onClick={() => handleSaveTransferHook(true)}
                                                         disabled={
-                                                            isTransferHookUpdating || !currentTransferHookProgramId
+                                                            isTransferHookUpdating ||
+                                                            isCheckingHookProgram ||
+                                                            !currentTransferHookProgramId
                                                         }
                                                     >
                                                         Clear
@@ -419,7 +497,7 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
                                                                 });
                                                             }
                                                         }}
-                                                        disabled={isTransferHookUpdating}
+                                                        disabled={isTransferHookUpdating || isCheckingHookProgram}
                                                     >
                                                         Cancel
                                                     </Button>
@@ -622,6 +700,50 @@ function ManageTokenExtensionsWithWallet({ token }: { token: TokenDisplay }) {
                     </div>
                 </div>
             </div>
+
+            <AlertDialog
+                open={unverifiedHookProgram !== null}
+                onOpenChange={open => {
+                    if (!open) setUnverifiedHookProgram(null);
+                }}
+            >
+                <AlertDialogContent className="sm:rounded-2xl">
+                    <AlertDialogHeader>
+                        <div className="flex items-center gap-3 mb-2">
+                            <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/50">
+                                <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                            </div>
+                            <AlertDialogTitle>Attach an unverified hook program?</AlertDialogTitle>
+                        </div>
+                        <AlertDialogDescription asChild>
+                            <div className="text-left space-y-2 text-sm text-muted-foreground">
+                                <p className="font-mono break-all">{unverifiedHookProgram?.programId}</p>
+                                <ul className="list-disc pl-5 space-y-1">
+                                    {unverifiedHookProgram?.problems.map(problem => (
+                                        <li key={problem} className="break-words">
+                                            {problem}
+                                        </li>
+                                    ))}
+                                </ul>
+                                <p>Only attach it if you know the program will be ready before anyone transfers.</p>
+                            </div>
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel className="rounded-xl">Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                const programId = unverifiedHookProgram?.programId;
+                                setUnverifiedHookProgram(null);
+                                if (programId) void submitTransferHookProgram(programId);
+                            }}
+                            className="rounded-xl bg-amber-500 hover:bg-amber-600 text-white"
+                        >
+                            Attach anyway
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }
