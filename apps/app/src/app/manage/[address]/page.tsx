@@ -194,6 +194,7 @@ function ManageTokenConnected({ address }: { address: string }) {
                 // Fetch authority information from the blockchain
                 try {
                     const rpcUrl = getRpcUrl(cluster?.url);
+                    const authoritiesReadStartedAt = Date.now();
                     const authorities = await getTokenAuthorities(foundToken.address as Address, rpcUrl);
                     // Merge fetched authorities into the token, preserving existing values if they exist
                     foundToken.mintAuthority = authorities.mintAuthority || foundToken.mintAuthority;
@@ -212,7 +213,11 @@ function ManageTokenConnected({ address }: { address: string }) {
                     foundToken.transferHookProgramId = authorities.transferHookProgramId;
                     // The locally stored token never carries the hook program id, so the
                     // extensions panel reads it from the store, synced only from chain data.
-                    syncTransferHookProgramId(foundToken.address as string, authorities.transferHookProgramId ?? null);
+                    syncTransferHookProgramId(
+                        foundToken.address as string,
+                        authorities.transferHookProgramId ?? null,
+                        authoritiesReadStartedAt,
+                    );
                 } catch (error) {
                     // If authority fetch fails, continue with existing token data
                     // Authorities may not be available if token doesn't exist on this network.

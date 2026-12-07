@@ -5,6 +5,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { WarningText } from '@/components/ui/warning-text';
 import { TokenDisplay } from '@/types/token';
 import { updateTokenAuthority, removeTokenAuthority } from '@/features/token-management/lib/authority';
+import { checkTransferHookProgram } from '@/features/token-management/lib/transfer-hook';
+import { useTokenExtensionStore, useTransferHookState } from '@/stores/token-extension-store';
 import { getRpcUrl, getTokenAuthorities, type TokenAuthorities as BlockchainAuthorities } from '@/lib/solana/rpc';
 import { AuthorityType } from '@solana-program/token-2022';
 import { isAddress } from '@solana/kit';
@@ -170,14 +172,54 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
     // Use the connector signer hook which provides a kit-compatible transaction signer
     const transactionSendingSigner = useConnectorSigner();
 
+    // The hook program revoking the transfer hook authority would lock in. The store tracks it from
+    // chain and from attaches made in the Extensions tab. undefined means it hasn't been read from
+    // chain yet, null means no program is attached.
+    const { programId: storedHookProgramId, loaded: isHookProgramLoaded } = useTransferHookState(token.address);
+    const hookProgramId: string | null | undefined = isHookProgramLoaded ? storedHookProgramId : undefined;
+    // Set when the attached hook program would fail transfers today (checked as the revoke dialog opens)
+    const [hookProgramProblem, setHookProgramProblem] = useState<string | null>(null);
+
+    const checkHookProgramBeforeRevoke = async () => {
+        setHookProgramProblem(null);
+        if (!token.address || !hookProgramId) return;
+        try {
+            const check = await checkTransferHookProgram({ mint: token.address, programId: hookProgramId, rpcUrl });
+            if (check.program !== 'executable') {
+                setHookProgramProblem('No executable program is deployed at the attached hook address.');
+            } else if (check.validationAccount.status !== 'initialized') {
+                setHookProgramProblem(
+                    "The hook program has not initialised this token's extra-account-metas validation account.",
+                );
+            }
+        } catch {
+            // Advisory only: the irreversibility warning stands on its own if the check can't run
+        }
+    };
+
     // Fetch current authorities from blockchain
     useEffect(() => {
+        // Set on cleanup: a read still in flight when the user leaves the tab, or when the mint or
+        // RPC changes, must not overwrite newer state.
+        let cancelled = false;
+
         const fetchAuthorities = async () => {
             if (!token.address) return;
 
             setIsLoadingAuthorities(true);
             try {
+                const readStartedAt = Date.now();
                 const blockchainAuthorities = await getTokenAuthorities(token.address, rpcUrl);
+                if (cancelled) return;
+                // Share the hook program id with the store too: the page-level read may have failed,
+                // and the revoke dialog must not treat an unread hook as "none attached".
+                useTokenExtensionStore
+                    .getState()
+                    .syncTransferHookProgramId(
+                        token.address,
+                        blockchainAuthorities.transferHookProgramId ?? null,
+                        readStartedAt,
+                    );
 
                 setAuthorities(prev =>
                     prev.map(auth => {
@@ -194,15 +236,19 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                     }),
                 );
             } catch (error) {
+                if (cancelled) return;
                 // Silently handles expected errors like "Mint account not found" or "Not a Token-2022 mint"
                 // These indicate the token may not exist on this network - continue with local data
                 handleError(error, setError, 'Failed to fetch authorities');
             } finally {
-                setIsLoadingAuthorities(false);
+                if (!cancelled) setIsLoadingAuthorities(false);
             }
         };
 
         fetchAuthorities();
+        return () => {
+            cancelled = true;
+        };
     }, [token.address, rpcUrl, setError]);
 
     const startEditing = (index: number) => {
@@ -424,7 +470,13 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                                         >
                                             Edit
                                         </Button>
-                                        <AlertDialog>
+                                        <AlertDialog
+                                            onOpenChange={open => {
+                                                if (open && authority.role === AuthorityType.TransferHookProgramId) {
+                                                    void checkHookProgramBeforeRevoke();
+                                                }
+                                            }}
+                                        >
                                             <AlertDialogTrigger asChild>
                                                 <Button
                                                     variant="outline"
@@ -462,6 +514,42 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                                                                 never be frozen or unfrozen.
                                                             </span>
                                                         )}
+                                                        {authority.role === AuthorityType.TransferHookProgramId &&
+                                                            (hookProgramId ? (
+                                                                <span className="block mt-2 text-red-600 dark:text-red-400">
+                                                                    Warning: this token&apos;s transfer hook is set to{' '}
+                                                                    <span className="font-mono break-all">
+                                                                        {hookProgramId}
+                                                                    </span>
+                                                                    . Once you revoke this authority the hook can never
+                                                                    be changed or cleared: every transfer of this token
+                                                                    will call that program, forever.
+                                                                    {hookProgramProblem && (
+                                                                        <span className="block mt-2 font-semibold">
+                                                                            {hookProgramProblem} Transfers of this token
+                                                                            currently fail. Once revoked, the hook
+                                                                            address can&apos;t be changed or cleared, so
+                                                                            transfers stay broken until a working
+                                                                            program is deployed at that address and
+                                                                            initialises this token&apos;s validation
+                                                                            account.
+                                                                        </span>
+                                                                    )}
+                                                                </span>
+                                                            ) : hookProgramId === undefined ? (
+                                                                <span className="block mt-2 text-red-600 dark:text-red-400">
+                                                                    Warning: couldn&apos;t read which hook program is
+                                                                    attached to this token. Revoking locks in whatever
+                                                                    is attached now, including none; check the
+                                                                    Extensions tab before revoking.
+                                                                </span>
+                                                            ) : (
+                                                                <span className="block mt-2 text-red-600 dark:text-red-400">
+                                                                    Warning: no hook program is attached. Revoking this
+                                                                    authority keeps the transfer hook inactive forever;
+                                                                    no program can ever be attached.
+                                                                </span>
+                                                            ))}
                                                     </AlertDialogDescription>
                                                 </AlertDialogHeader>
                                                 <AlertDialogFooter>
