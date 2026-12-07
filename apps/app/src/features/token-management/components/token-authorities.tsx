@@ -513,8 +513,12 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                                                                     {hookProgramProblem && (
                                                                         <span className="block mt-2 font-semibold">
                                                                             {hookProgramProblem} Transfers of this token
-                                                                            currently fail. Revoking now makes that
-                                                                            permanent.
+                                                                            currently fail. Once revoked, the hook
+                                                                            address can&apos;t be changed or cleared, so
+                                                                            transfers stay broken until a working
+                                                                            program is deployed at that address and
+                                                                            initialises this token&apos;s validation
+                                                                            account.
                                                                         </span>
                                                                     )}
                                                                 </span>
