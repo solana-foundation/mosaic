@@ -6,7 +6,11 @@ packages:
 # 14-day soak for newly published versions. A security fix younger than that
 # goes in minimumReleaseAgeExclude as an exact 'name@version' entry.
 minimumReleaseAge: 20160
-minimumReleaseAgeExclude: []
+# @solana-program/token-2022@0.20.2 (2026-11-30): the release that ships the
+# instruction-offset confidential mint/burn plans (solana-program/token-2022#1561)
+# the SDK's mint/burn builders depend on. Drop once it is 14 days old (2026-12-14).
+minimumReleaseAgeExclude:
+  - '@solana-program/token-2022@0.20.2'
 # No dependency may run install/build scripts unless named here after review.
 onlyBuiltDependencies: []
 # Reviewed and kept unbuilt (pnpm 10 already skipped their scripts). Each install

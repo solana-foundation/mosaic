@@ -3,6 +3,7 @@ export {
     type ConfidentialApprovePolicy,
     type ConfidentialBalancesConfig,
     type ConfidentialBalancesOptions,
+    type ConfidentialMintBurnOptions,
 } from './issuance/index.js';
 export {
     createUpdateFieldInstruction,
@@ -13,7 +14,20 @@ export {
 export * from './templates/index.js';
 export * from './management/index.js';
 export * from './administration/index.js';
-export * from './transaction-util.js';
+// Explicit list, not `export *`: transaction-util.ts also holds internal helpers
+// (the ConfidentialMintBurn guards) that must not become root-package API.
+export {
+    transactionToB58,
+    transactionToB64,
+    U64_MAX,
+    assertValidDecimals,
+    decimalAmountToRaw,
+    resolveTokenAccount,
+    getMintDetails,
+    isDefaultAccountStateSetFrozen,
+    getMintDecimals,
+    type ResolvedTokenAccount,
+} from './transaction-util.js';
 export type { FullTransaction } from './transaction-util.js';
 export * from './abl/index.js';
 export * from './token-acl/index.js';
