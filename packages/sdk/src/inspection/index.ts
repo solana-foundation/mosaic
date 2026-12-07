@@ -28,6 +28,7 @@ export type {
     ScaledUiAmountInfo,
     TransferFeeEntry,
     TransferFeeInfo,
+    TransferHookInfo,
     InterestBearingInfo,
 } from './types.js';
 // NOTE: `inspectConfidentialAccount` is intentionally NOT re-exported here. It

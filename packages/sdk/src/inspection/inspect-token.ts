@@ -12,6 +12,7 @@ import type {
     TokenSupplyInfo,
     TokenType,
     TransferFeeInfo,
+    TransferHookInfo,
 } from './types.js';
 import { TOKEN_ACL_PROGRAM_ID } from '../token-acl/index.js';
 
@@ -174,6 +175,7 @@ export async function inspectToken(
     let scaledUiAmount: ScaledUiAmountInfo | undefined;
     let transferFee: TransferFeeInfo | undefined;
     let interestBearing: InterestBearingInfo | undefined;
+    let transferHook: TransferHookInfo | undefined;
 
     if (decodedMint.data.extensions?.__option === 'Some') {
         for (const ext of decodedMint.data.extensions.value) {
@@ -281,8 +283,11 @@ export async function inspectToken(
                     break;
                 }
 
-                case 'ScaledUiAmountConfig':
-                    extensionDetails.authority = optionalNonZeroAddress(ext.authority);
+                case 'ScaledUiAmountConfig': {
+                    const scaledUiAmountAuthority = optionalNonZeroAddress(ext.authority);
+
+                    authorities.scaledUiAmountAuthority = scaledUiAmountAuthority;
+                    extensionDetails.authority = scaledUiAmountAuthority;
                     extensionDetails.multiplier = ext.multiplier;
                     extensionDetails.newMultiplier = ext.newMultiplier;
                     extensionDetails.newMultiplierEffectiveTimestamp = ext.newMultiplierEffectiveTimestamp;
@@ -293,11 +298,12 @@ export async function inspectToken(
                     scaledUiAmount = {
                         enabled: true,
                         multiplier: ext.multiplier,
-                        authority: optionalNonZeroAddress(ext.authority),
+                        authority: scaledUiAmountAuthority,
                         newMultiplier: ext.newMultiplier,
                         newMultiplierEffectiveTimestamp: ext.newMultiplierEffectiveTimestamp,
                     };
                     break;
+                }
 
                 case 'TransferFeeConfig': {
                     // Authorities decode as plain `Address` here (OptionalNonZeroPubkey), not `Option`
@@ -369,6 +375,21 @@ export async function inspectToken(
                     break;
                 }
 
+                case 'TransferHook': {
+                    // Both fields are OptionalNonZeroPubkey: the all-zero program id is an inactive hook
+                    const hookAuthority = optionalNonZeroAddress(ext.authority);
+                    const hookProgramId = optionalNonZeroAddress(ext.programId);
+                    authorities.transferHookAuthority = hookAuthority;
+                    extensionDetails.authority = hookAuthority;
+                    extensionDetails.programId = hookProgramId;
+                    extensions.push({
+                        name: 'TransferHook',
+                        details: extensionDetails,
+                    });
+                    transferHook = { programId: hookProgramId, authority: hookAuthority };
+                    break;
+                }
+
                 case 'MetadataPointer':
                     extensionDetails.authority = ext.authority?.__option === 'Some' ? ext.authority.value : null;
                     extensionDetails.metadataAddress =
@@ -411,6 +432,7 @@ export async function inspectToken(
         scaledUiAmount,
         transferFee,
         interestBearing,
+        transferHook,
         isToken2022: encodedAccount.programAddress === TOKEN_2022_PROGRAM_ADDRESS,
     };
 }
@@ -446,6 +468,7 @@ export function inspectionResultToDashboardData(inspection: TokenInspectionResul
         scaledUiAmount,
         transferFee,
         interestBearing,
+        transferHook,
     } = inspection;
 
     return {
@@ -471,6 +494,7 @@ export function inspectionResultToDashboardData(inspection: TokenInspectionResul
         permanentDelegateAuthority: authorities.permanentDelegateAuthority?.toString(),
         scaledUiAmountAuthority: authorities.scaledUiAmountAuthority?.toString(),
         permissionedBurnAuthority: authorities.permissionedBurnAuthority?.toString(),
+        transferHookAuthority: authorities.transferHookAuthority?.toString(),
         freezeAuthority: authorities.freezeAuthority?.toString(),
 
         // Extensions list
@@ -485,6 +509,8 @@ export function inspectionResultToDashboardData(inspection: TokenInspectionResul
         transferFeeBasisPoints: transferFee?.transferFeeBasisPoints,
         transferFeeMaximum: transferFee?.maximumFee.toString(),
         interestRate: interestBearing?.currentRate,
+
+        transferHookProgramId: transferHook?.programId?.toString(),
     };
 }
 

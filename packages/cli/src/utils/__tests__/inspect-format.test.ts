@@ -1,3 +1,4 @@
+import type { Address } from '@solana/kit';
 import type { TokenInspectionResult, TransferFeeEntry, TransferFeeInfo } from '@solana/mosaic-sdk';
 import {
     formatBaseUnits,
@@ -7,6 +8,7 @@ import {
     formatTimestamp,
     formatTokenAmount,
     formatTransferFeeEntry,
+    formatTransferHookSummaryLines,
     formatValue,
 } from '../inspect-format.js';
 
@@ -254,5 +256,28 @@ describe('formatRateSummaryLines', () => {
                 }),
             ),
         ).toEqual([['Interest Rate', '5.00% APR']]);
+    });
+});
+
+describe('formatTransferHookSummaryLines', () => {
+    const program = 'FpkgZNfydbXDX7mXAjZCHwKngPnkSJkJAkkSd7Ffmw3t' as Address;
+    const authority = 'FA4EafWTpd3WEpB5hzsMjPwWnFBzjN25nKHsStgxBpiT' as Address;
+
+    it('returns nothing when the mint has no transfer hook', () => {
+        expect(formatTransferHookSummaryLines({})).toEqual([]);
+    });
+
+    it('shows an inactive hook', () => {
+        expect(formatTransferHookSummaryLines({ transferHook: { programId: null, authority } })).toEqual([
+            ['Transfer Hook', 'inactive (no hook program)'],
+            ['Transfer Hook Authority', authority],
+        ]);
+    });
+
+    it('shows an active hook with a revoked authority', () => {
+        expect(formatTransferHookSummaryLines({ transferHook: { programId: program, authority: null } })).toEqual([
+            ['Transfer Hook', program],
+            ['Transfer Hook Authority', 'None (revoked, program id is fixed)'],
+        ]);
     });
 });

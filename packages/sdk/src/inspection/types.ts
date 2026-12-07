@@ -20,6 +20,7 @@ export interface TokenAuthorities {
     confidentialBalancesAuthority?: Address | null;
     scaledUiAmountAuthority?: Address | null;
     permissionedBurnAuthority?: Address | null;
+    transferHookAuthority?: Address | null;
 }
 
 export interface TokenSupplyInfo {
@@ -79,6 +80,13 @@ export interface InterestBearingInfo {
     rateAuthority: Address | null;
 }
 
+export interface TransferHookInfo {
+    // Hook program Token-2022 CPIs into on every transfer; null when the hook is inactive
+    programId: Address | null;
+    // Can change the program id; null once revoked, which fixes the program id for good
+    authority: Address | null;
+}
+
 export interface TokenInspectionResult {
     // Basic info
     address: Address;
@@ -107,6 +115,9 @@ export interface TokenInspectionResult {
     // Rate-bearing extensions
     transferFee?: TransferFeeInfo;
     interestBearing?: InterestBearingInfo;
+
+    // Transfer hook (absent when the mint has no TransferHook extension)
+    transferHook?: TransferHookInfo;
 }
 
 export interface TokenDashboardData {
@@ -132,6 +143,7 @@ export interface TokenDashboardData {
     permanentDelegateAuthority?: string;
     scaledUiAmountAuthority?: string;
     permissionedBurnAuthority?: string;
+    transferHookAuthority?: string;
     freezeAuthority?: string;
 
     // Extensions list
@@ -149,4 +161,7 @@ export interface TokenDashboardData {
     transferFeeMaximum?: string;
     // Current interest rate in basis points
     interestRate?: number;
+
+    // Transfer hook program id; undefined when the hook is inactive or the extension is absent
+    transferHookProgramId?: string;
 }
