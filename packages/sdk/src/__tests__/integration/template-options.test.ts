@@ -2,8 +2,13 @@ import setupTestSuite from './setup.js';
 import type { Client } from './setup.js';
 import type { Address, KeyPairSigner, TransactionSigner } from '@solana/kit';
 import { generateKeyPairSigner } from '@solana/kit';
-import { sendAndConfirmTransaction, DEFAULT_TIMEOUT, DEFAULT_COMMITMENT } from './helpers.js';
-import { createCustomTokenInitTransaction, createStablecoinInitTransaction } from '../../templates/index.js';
+import { sendAndConfirmTransaction, DEFAULT_TIMEOUT, DEFAULT_COMMITMENT, describeSkipIf } from './helpers.js';
+import { TEST_BACKEND } from './env.js';
+import {
+    createCustomTokenInitTransaction,
+    createStablecoinInitTransaction,
+    createTokenizedSecurityInitTransaction,
+} from '../../templates/index.js';
 import { inspectToken } from '../../inspection/index.js';
 
 /**
@@ -265,6 +270,90 @@ describe('Template options integration tests', () => {
                 expect(details?.authority).toBe(hookAuthority);
                 // Token-2022 stores "no program" as the all-zero address.
                 expect(details?.programId).toBe('11111111111111111111111111111111');
+            },
+            DEFAULT_TIMEOUT,
+        );
+    });
+
+    // Surfpool leg only: the tokenized-security template always adds PermissionedBurn, which needs
+    // Token-2022 >= v11 (surfpool embeds v11, the CI solana-test-validator ships an older build).
+    describeSkipIf(TEST_BACKEND !== 'surfpool')('tokenized security transfer hook', () => {
+        const createSecurity = async (
+            options?: Parameters<typeof createTokenizedSecurityInitTransaction>[9],
+        ): Promise<Awaited<ReturnType<typeof inspectToken>>> => {
+            const tx = await createTokenizedSecurityInitTransaction(
+                client.rpc,
+                'Hook Security',
+                'HSEC',
+                6,
+                'https://example.com/hsec.json',
+                mintAuthority,
+                mint,
+                payer,
+                undefined,
+                { enableSrfc37: false, ...options },
+            );
+            await sendAndConfirmTransaction(client, tx, DEFAULT_COMMITMENT);
+            return inspectToken(client.rpc, mint.address, DEFAULT_COMMITMENT);
+        };
+
+        it(
+            'creates the same extension set as before when the option is not given',
+            async () => {
+                const inspection = await createSecurity();
+
+                expect(inspection.extensions.map(ext => ext.name).sort()).toEqual(
+                    [
+                        'ConfidentialTransferMint',
+                        'DefaultAccountState',
+                        'MetadataPointer',
+                        'PausableConfig',
+                        'PermanentDelegate',
+                        'PermissionedBurn',
+                        'ScaledUiAmountConfig',
+                        'TokenMetadata',
+                    ].sort(),
+                );
+                expect(inspection.detectedPatterns).toEqual(['tokenized-security']);
+            },
+            DEFAULT_TIMEOUT,
+        );
+
+        it(
+            'initializes inactive with a non-signer authority and still detects as tokenized-security only',
+            async () => {
+                const hookAuthority: Address = (await generateKeyPairSigner()).address;
+                const inspection = await createSecurity({
+                    enableTransferHook: true,
+                    transferHookAuthority: hookAuthority,
+                });
+
+                const details = inspection.extensions.find(ext => ext.name === 'TransferHook')?.details;
+                expect(details).toBeDefined();
+                expect(details?.authority).toBe(hookAuthority);
+                // Token-2022 stores "no program" as the all-zero address.
+                expect(details?.programId).toBe('11111111111111111111111111111111');
+                // TransferHook is in the mmf required set; the security's ScaledUiAmount and
+                // PermissionedBurn must keep it from also reading as mmf.
+                expect(inspection.detectedPatterns).toEqual(['tokenized-security']);
+            },
+            DEFAULT_TIMEOUT,
+        );
+
+        it(
+            'initializes with the given program id',
+            async () => {
+                // InitializeTransferHook does not check the program exists; no transfer is made here.
+                const hookProgramId: Address = (await generateKeyPairSigner()).address;
+                const inspection = await createSecurity({
+                    enableTransferHook: true,
+                    transferHookProgramId: hookProgramId,
+                });
+
+                const details = inspection.extensions.find(ext => ext.name === 'TransferHook')?.details;
+                expect(details?.authority).toBe(mintAuthority.address);
+                expect(details?.programId).toBe(hookProgramId);
+                expect(inspection.detectedPatterns).toEqual(['tokenized-security']);
             },
             DEFAULT_TIMEOUT,
         );

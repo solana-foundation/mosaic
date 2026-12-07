@@ -406,6 +406,24 @@ describe('Helper functions', () => {
             expect(detectTokenPatterns(extensions)).toEqual(['tokenized-security']);
         });
 
+        it('identifies the tokenized-security template with a transfer hook as tokenized-security only', () => {
+            // TransferHook is in the mmf required set, but ScaledUiAmountConfig and
+            // PermissionedBurn disqualify mmf, and TransferHook disqualifies stablecoin/arcade.
+            const extensions = [
+                { name: 'MetadataPointer' },
+                { name: 'TokenMetadata' },
+                { name: 'PausableConfig' },
+                { name: 'DefaultAccountState' },
+                { name: 'ConfidentialTransferMint' },
+                { name: 'PermanentDelegate' },
+                { name: 'PermissionedBurn' },
+                { name: 'ScaledUiAmountConfig' },
+                { name: 'TransferHook' },
+            ];
+
+            expect(detectTokenPatterns(extensions)).toEqual(['tokenized-security']);
+        });
+
         it('identifies the mmf template as mmf only', () => {
             const extensions = [
                 { name: 'MetadataPointer' },

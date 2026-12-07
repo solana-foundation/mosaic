@@ -143,6 +143,26 @@ export function TokenizedSecurityCreationResultDisplay({ result, onClose }: Toke
                                     </code>
                                 </div>
                             )}
+                            {result.details?.transferHookAuthority && (
+                                <div className="md:col-span-2">
+                                    <strong>Transfer Hook Authority:</strong>{' '}
+                                    <code className="bg-muted px-1.5 py-0.5 rounded text-xs">
+                                        {result.details.transferHookAuthority}
+                                    </code>
+                                </div>
+                            )}
+                            {result.details?.transferHookAuthority && (
+                                <div className="md:col-span-2">
+                                    <strong>Transfer Hook Program:</strong>{' '}
+                                    {result.details.transferHookProgramId ? (
+                                        <code className="bg-muted px-1.5 py-0.5 rounded text-xs">
+                                            {result.details.transferHookProgramId}
+                                        </code>
+                                    ) : (
+                                        <span className="text-muted-foreground">Inactive (no program attached)</span>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
                         <CreationResultActions mintAddress={result.mintAddress} onClose={onClose} />

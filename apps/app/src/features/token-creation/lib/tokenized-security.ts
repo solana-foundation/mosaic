@@ -9,6 +9,7 @@ import {
     getSignatureFromTransaction,
     TransactionModifyingSigner,
     assertIsTransactionWithBlockhashLifetime,
+    isAddress,
 } from '@solana/kit';
 import { TokenizedSecurityOptions, TokenizedSecurityCreationResult } from '@/types/token';
 import { createTokenizedSecurityInitTransaction } from '@solana/mosaic-sdk';
@@ -38,7 +39,19 @@ function validateOptions(options: TokenizedSecurityOptions): number {
         scaledUiAmountAuthority: 'Scaled UI amount authority',
         freezeAuthority: 'Freeze authority',
         auditorElgamalPubkey: 'Auditor ElGamal public key',
+        ...(options.enableTransferHook ? { transferHookAuthority: 'Transfer hook authority' } : {}),
     });
+
+    // Compare the trimmed value, since that is what gets sent (mirrors custom-token.ts).
+    if (options.enableTransferHook && !options.transferHookInactive) {
+        const programId = options.transferHookProgramId?.trim();
+        if (!programId) {
+            throw new Error('Transfer hook program ID is required');
+        }
+        if (!isAddress(programId)) {
+            throw new Error('Transfer hook program ID must be a valid Solana address');
+        }
+    }
 
     return decimals;
 }
@@ -80,6 +93,15 @@ export const createTokenizedSecurity = async (
 
         const multiplier = Number(options.multiplier ?? '1');
 
+        const enableTransferHook = !!options.enableTransferHook;
+        const transferHookAuthority = enableTransferHook
+            ? toAuthorityAddress(options.transferHookAuthority)
+            : undefined;
+        const transferHookProgramId =
+            enableTransferHook && !options.transferHookInactive
+                ? toAuthorityAddress(options.transferHookProgramId)
+                : undefined;
+
         // Create RPC client using standardized URL handling
         const rpcUrl = getRpcUrl(options.rpcUrl);
         const rpc: Rpc<SolanaRpcApi> = createSolanaRpc(rpcUrl);
@@ -111,6 +133,9 @@ export const createTokenizedSecurity = async (
                     authority: scaledUiAmountAuthority,
                     multiplier,
                 },
+                enableTransferHook,
+                transferHookAuthority,
+                transferHookProgramId,
             },
         );
 
@@ -146,6 +171,14 @@ export const createTokenizedSecurity = async (
                 confidentialBalancesPolicy: options.confidentialBalancesPolicy || 'whitelist',
                 auditorElgamalPubkey: auditorElgamalPubkey?.toString(),
                 multiplier,
+                transferHookProgramId: transferHookProgramId?.toString(),
+                // The SDK defaults the hook authority to the mint authority.
+                transferHookAuthority: enableTransferHook
+                    ? (
+                          transferHookAuthority ??
+                          (typeof mintAuthority === 'string' ? mintAuthority : mintAuthority.address)
+                      ).toString()
+                    : undefined,
                 extensions: [
                     'Metadata',
                     'Pausable',
@@ -160,6 +193,9 @@ export const createTokenizedSecurity = async (
                     'Permanent Delegate',
                     'Permissioned Burn',
                     'Scaled UI Amount',
+                    ...(enableTransferHook
+                        ? [transferHookProgramId ? 'Transfer Hook' : 'Transfer Hook (Inactive)']
+                        : []),
                 ],
             },
         };

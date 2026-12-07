@@ -10,6 +10,7 @@ import { Step } from '../form-stepper';
 import { AuthorityParams, hasInvalidAuthority } from '../authority-params';
 import { tokenizedSecurityAuthorityFields } from '../authority-fields';
 import { isAuditorKeyInvalid } from '../confidential-balances-config';
+import { isTransferHookProgramIdMissing } from '../transfer-hook-config';
 
 interface TokenizedSecurityCreateFormProps {
     transactionSendingSigner: TransactionModifyingSigner<string>;
@@ -44,15 +45,20 @@ const INITIAL_OPTIONS: TokenizedSecurityOptions = {
     confidentialBalancesPolicy: 'whitelist',
     auditorElgamalPubkey: '',
     multiplier: '1',
+    // Off by default, so the mint is unchanged unless the user adds the hook.
+    enableTransferHook: false,
+    transferHookInactive: true,
+    transferHookProgramId: '',
+    transferHookAuthority: '',
 };
 
 function canProceed(step: number, options: TokenizedSecurityOptions): boolean {
     if (step === 0) {
         return !!(options.name && options.symbol && options.decimals);
     }
-    // Step 1 renders the confidential-balances card, so mirror its inline auditor-key error.
+    // Step 1 renders the confidential-balances and transfer-hook cards, so mirror their inline errors.
     if (step === 1) {
-        return !isAuditorKeyInvalid(options.auditorElgamalPubkey);
+        return !isAuditorKeyInvalid(options.auditorElgamalPubkey) && !isTransferHookProgramIdMissing(options);
     }
     if (step === 2) {
         return !hasInvalidAuthority(options, tokenizedSecurityAuthorityFields(options));

@@ -65,6 +65,9 @@ export function tokenizedSecurityAuthorityFields(
         { key: 'permanentDelegateAuthority', label: 'Permanent Delegate Authority' },
         { key: 'permissionedBurnAuthority', label: 'Permissioned Burn Authority' },
         { key: 'scaledUiAmountAuthority', label: 'Scaled UI Amount Authority' },
+        ...(options.enableTransferHook
+            ? [{ key: 'transferHookAuthority' as const, label: 'Transfer Hook Authority' }]
+            : []),
         freezeAuthorityField<TokenizedSecurityOptions>(options.enableSrfc37),
     ];
 }
