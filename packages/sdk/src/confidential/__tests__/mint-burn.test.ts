@@ -49,11 +49,13 @@ let mockMintExtensions: unknown[] = [];
 let mockTokenExtensions: unknown[] = [];
 /** The mint the fetched token account belongs to — set per test in `beforeEach`. */
 let mockTokenMint: Address;
+/** The fetched token account's owner — set per test in `beforeEach`. */
+let mockTokenOwner: Address;
 const mockMintData = () => ({
     data: { decimals: mockMintDecimals, extensions: { __option: 'Some', value: mockMintExtensions } },
 });
 const mockTokenData = () => ({
-    data: { mint: mockTokenMint, extensions: { __option: 'Some', value: mockTokenExtensions } },
+    data: { mint: mockTokenMint, owner: mockTokenOwner, extensions: { __option: 'Some', value: mockTokenExtensions } },
 });
 
 jest.mock('@solana-program/token-2022', () => ({
@@ -128,6 +130,7 @@ describe('confidential mint (wrapper)', () => {
         mockMintExtensions = [MINT_BURN_EXT, TRANSFER_MINT_EXT];
         mockTokenExtensions = [ACCOUNT_EXT];
         mockTokenMint = MINT;
+        mockTokenOwner = AUTHORITY;
         rpc = createMockRpc();
     });
 
@@ -240,6 +243,39 @@ describe('confidential mint (wrapper)', () => {
     // Supply keys belong to a dedicated supply-authority wallet and cannot be
     // re-derived from the mint, so presenting another wallet's keys is the likely
     // slip. Caught here rather than as an on-chain proof rejection upstream.
+    describe('2^48 − 1 amount cap', () => {
+        const mintWith = (amount: string | bigint) =>
+            createConfidentialMintInstructionPlan({
+                rpc: rpc as never,
+                mint: MINT,
+                destinationToken: DEST_TOKEN,
+                authority: AUTHORITY,
+                amount,
+                supplyKeys: fakeSupplyKeys,
+            });
+
+        it('accepts exactly 2^48 − 1 raw units', async () => {
+            await expect(mintWith((1n << 48n) - 1n)).resolves.toBe(mintPlan);
+            const arg = mockGetConfidentialMintInstructionPlan.mock.calls[0][0] as any;
+            expect(arg.amount).toBe((1n << 48n) - 1n);
+        });
+
+        it('rejects 2^48 raw units before calling the upstream helper', async () => {
+            await expect(mintWith(1n << 48n)).rejects.toThrow(/2\^48 − 1 \(281474976710655\) raw-unit cap/);
+            expect(mockGetConfidentialMintInstructionPlan).not.toHaveBeenCalled();
+        });
+
+        it('rejects a decimal amount that scales past the cap', async () => {
+            await expect(mintWith('281474976.710656')).rejects.toThrow(/exceeds the 2\^48 − 1/);
+            expect(mockGetConfidentialMintInstructionPlan).not.toHaveBeenCalled();
+        });
+
+        it('checks the cap before the mint extensions', async () => {
+            mockMintExtensions = [TRANSFER_MINT_EXT];
+            await expect(mintWith(1n << 48n)).rejects.toThrow(/raw-unit cap/);
+        });
+    });
+
     it("rejects supply keys that are not the mint's registered supply keys", async () => {
         await expect(
             createConfidentialMintInstructionPlan({
@@ -265,6 +301,7 @@ describe('confidential burn (wrapper)', () => {
         mockMintExtensions = [MINT_BURN_EXT, TRANSFER_MINT_EXT];
         mockTokenExtensions = [ACCOUNT_EXT];
         mockTokenMint = MINT;
+        mockTokenOwner = AUTHORITY;
         rpc = createMockRpc();
     });
 
@@ -336,6 +373,63 @@ describe('confidential burn (wrapper)', () => {
             }),
         ).rejects.toThrow(/belongs to mint/);
         expect(mockGetConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
+    });
+
+    it('fails fast when the authority does not own the account', async () => {
+        mockTokenOwner = BURN_AUTHORITY;
+        await expect(
+            createConfidentialBurnInstructionPlan({
+                rpc: rpc as never,
+                mint: MINT,
+                tokenAccount: SOURCE_TOKEN,
+                authority: AUTHORITY,
+                amount: '1',
+                keys: fakeKeys,
+            }),
+        ).rejects.toThrow(/is owned by .* not the authority/);
+        expect(mockGetConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
+    });
+
+    it('accepts the owner given as a signer', async () => {
+        const ownerSigner = createMockSigner(AUTHORITY);
+        await expect(
+            createConfidentialBurnInstructionPlan({
+                rpc: rpc as never,
+                mint: MINT,
+                tokenAccount: SOURCE_TOKEN,
+                authority: ownerSigner,
+                amount: '1',
+                keys: fakeKeys,
+            }),
+        ).resolves.toBe(burnPlan);
+    });
+
+    describe('2^48 − 1 amount cap', () => {
+        const burnWith = (amount: string | bigint) =>
+            createConfidentialBurnInstructionPlan({
+                rpc: rpc as never,
+                mint: MINT,
+                tokenAccount: SOURCE_TOKEN,
+                authority: AUTHORITY,
+                amount,
+                keys: fakeKeys,
+            });
+
+        it('accepts exactly 2^48 − 1 raw units', async () => {
+            await expect(burnWith((1n << 48n) - 1n)).resolves.toBe(burnPlan);
+            const arg = mockGetConfidentialBurnInstructionPlan.mock.calls[0][0] as any;
+            expect(arg.amount).toBe((1n << 48n) - 1n);
+        });
+
+        it('rejects 2^48 raw units before calling the upstream helper', async () => {
+            await expect(burnWith(1n << 48n)).rejects.toThrow(/2\^48 − 1 \(281474976710655\) raw-unit cap/);
+            expect(mockGetConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
+        });
+
+        it('rejects a decimal amount that scales past the cap', async () => {
+            await expect(burnWith('281474976.710656')).rejects.toThrow(/exceeds the 2\^48 − 1/);
+            expect(mockGetConfidentialBurnInstructionPlan).not.toHaveBeenCalled();
+        });
     });
 
     it('fails fast when the account is not confidential-transfer configured', async () => {
@@ -417,6 +511,7 @@ describe('confidential burn (wrapper)', () => {
         });
 
         it('reuses one signer for both slots on a self-burn (owner is the burn authority)', async () => {
+            mockTokenOwner = BURN_AUTHORITY;
             // Owner == configured burn authority, supplied in the two different
             // accepted forms. Kit refuses to sign a transaction pairing a real
             // signer with a noop signer for one address, so the builder must
@@ -440,6 +535,7 @@ describe('confidential burn (wrapper)', () => {
         });
 
         it('keeps the real signer when only the burn authority is supplied as one', async () => {
+            mockTokenOwner = BURN_AUTHORITY;
             const burnAuthoritySigner = createMockSigner(BURN_AUTHORITY);
             mockMintExtensions = [MINT_BURN_EXT, TRANSFER_MINT_EXT, PERMISSIONED_BURN_EXT];
 
@@ -459,6 +555,7 @@ describe('confidential burn (wrapper)', () => {
         });
 
         it('keeps the real burn-authority signer when the owner is a no-op signer object', async () => {
+            mockTokenOwner = BURN_AUTHORITY;
             // A no-op signer object, not a bare address, stands in for the owner.
             // The real signer for the same key must still win both slots, or the
             // transaction is left without that key's signature. createMockSigner

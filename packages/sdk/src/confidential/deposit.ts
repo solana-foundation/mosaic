@@ -6,9 +6,10 @@ import {
     type TransactionSigner,
     singleInstructionPlan,
 } from '@solana/kit';
-import { getConfidentialDepositInstruction } from '@solana-program/token-2022';
-import { toSigner } from '../signers.js';
+import { fetchToken, getConfidentialDepositInstruction } from '@solana-program/token-2022';
+import { addressOf, toSigner } from '../signers.js';
 import { confidentialMintBurnConversionError, mintHasConfidentialMintBurnExtension } from '../transaction-util.js';
+import { assertTokenAccountMint, assertTokenAccountOwner } from './extensions.js';
 import { type TokenAmount, resolveRawAmount } from './util.js';
 
 /**
@@ -24,6 +25,9 @@ import { type TokenAmount, resolveRawAmount } from './util.js';
  * `createConfidentialMintInstructionPlan` instead; this builder fails fast rather
  * than emitting a transaction the chain would reject.
  *
+ * Fetches the token account and rejects one that does not hold `mint` or is not
+ * owned by `authority`: Token-2022 accepts only the account owner here.
+ *
  * Returns a `singleInstructionPlan`; plan it with
  * {@link createConfidentialTransactionPlanner} to get a signable message.
  */
@@ -38,8 +42,14 @@ export async function createConfidentialDepositInstructionPlan(input: {
     /** Amount to deposit — decimal string (e.g. `"1.5"`) or raw `bigint`. */
     amount: TokenAmount;
 }): Promise<InstructionPlan> {
-    const { rawAmount, decimals, extensions } = await resolveRawAmount(input.rpc, input.mint, input.amount);
+    const [{ rawAmount, decimals, extensions }, decoded] = await Promise.all([
+        resolveRawAmount(input.rpc, input.mint, input.amount),
+        fetchToken(input.rpc, input.tokenAccount),
+    ]);
 
+    const context = `token account ${input.tokenAccount}`;
+    assertTokenAccountMint(decoded, input.mint, context);
+    assertTokenAccountOwner(decoded, addressOf(input.authority), context);
     if (await mintHasConfidentialMintBurnExtension(input.rpc, input.mint, extensions)) {
         throw confidentialMintBurnConversionError(input.mint, 'confidential deposit', null);
     }

@@ -12,9 +12,10 @@ import {
     getConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
     getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
 } from '@solana-program/token-2022/confidential';
-import { resolveSigners, toSigner } from '../signers.js';
+import { addressOf, resolveSigners, toSigner } from '../signers.js';
 import { getPermissionedBurnAuthorityFromMint } from '../transaction-util.js';
 import {
+    assertTokenAccountOwner,
     getConfidentialTransferAccountElgamalPubkey,
     isConfidentialMintBurn,
     isConfidentialTransferAccount,
@@ -22,7 +23,7 @@ import {
 } from './extensions.js';
 import { assertConfidentialKeysMatchAccount, type ConfidentialKeys } from './keys.js';
 import { assertConfidentialSupplyKeysForMint, buildUpdateDecryptableSupplyPlan } from './supply.js';
-import { type TokenAmount, tokenAmountToRaw } from './util.js';
+import { type TokenAmount, assertConfidentialMintBurnAmount, tokenAmountToRaw } from './util.js';
 
 /**
  * Confidentially **burns** tokens from an account's available confidential
@@ -82,6 +83,9 @@ export async function createConfidentialBurnInstructionPlan(input: {
         fetchToken(input.rpc, input.tokenAccount),
     ]);
 
+    const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
+    assertConfidentialMintBurnAmount(amount, 'burn');
+
     // Fail fast with actionable messages rather than letting the upstream helper
     // throw deep in the stack. The mint must be confidential-mint/burn configured,
     // and (since the burned balance is confidential) also confidential-transfer
@@ -105,6 +109,9 @@ export async function createConfidentialBurnInstructionPlan(input: {
             `Token account ${input.tokenAccount} belongs to mint ${tokenDecoded.data.mint}, ` + `not ${input.mint}.`,
         );
     }
+    // Token-2022 accepts only the account owner as a confidential burn's
+    // authority; a delegate would fail on-chain after three proofs.
+    assertTokenAccountOwner(tokenDecoded, addressOf(input.authority), `token account ${input.tokenAccount}`);
     if (!isConfidentialTransferAccount(tokenDecoded)) {
         throw new Error(
             `Token account ${input.tokenAccount} is not configured for confidential transfers ` +
@@ -116,8 +123,6 @@ export async function createConfidentialBurnInstructionPlan(input: {
     if (registeredElgamalPubkey !== null) {
         assertConfidentialKeysMatchAccount(input.keys, registeredElgamalPubkey, `token account ${input.tokenAccount}`);
     }
-
-    const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
 
     const authoritySigner = toSigner(input.authority);
 

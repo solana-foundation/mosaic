@@ -84,6 +84,28 @@ export function tokenAmountToRaw(amount: TokenAmount, decimals: number): bigint 
 }
 
 /**
+ * Largest raw amount a confidential mint or burn accepts: `2^48 - 1`. The
+ * amount is split into a 16-bit low and a 32-bit high part, each encrypted and
+ * range-proven separately, so anything wider cannot be represented.
+ */
+export const MAX_CONFIDENTIAL_MINT_BURN_AMOUNT = (1n << 48n) - 1n;
+
+/**
+ * Throws unless `amount` fits the confidential mint/burn cap
+ * ({@link MAX_CONFIDENTIAL_MINT_BURN_AMOUNT}). The mint and burn builders call
+ * it before any other check, so an oversized amount fails with a message naming
+ * the cap instead of deep inside proof generation.
+ */
+export function assertConfidentialMintBurnAmount(amount: bigint, operation: 'mint' | 'burn'): void {
+    if (amount > MAX_CONFIDENTIAL_MINT_BURN_AMOUNT) {
+        throw new Error(
+            `Confidential ${operation} amount ${amount} exceeds the 2^48 − 1 ` +
+                `(${MAX_CONFIDENTIAL_MINT_BURN_AMOUNT}) raw-unit cap. Split it into several ${operation}s.`,
+        );
+    }
+}
+
+/**
  * Resolves a {@link TokenAmount} to a raw `bigint`, fetching the mint to read
  * its decimals. Returns the resolved raw amount, the decimals, and the mint's
  * jsonParsed `extensions` (so callers can fail fast on extension prerequisites

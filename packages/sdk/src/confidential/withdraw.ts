@@ -55,12 +55,14 @@ export async function createConfidentialWithdrawInstructionPlan(input: {
         fetchToken(input.rpc, input.tokenAccount),
     ]);
 
-    if (await mintHasConfidentialMintBurnExtension(input.rpc, input.mint, extensions)) {
-        throw confidentialMintBurnConversionError(input.mint, 'confidential withdrawal', null);
-    }
+    // Account checks first: a wrong account or authority is the caller's more
+    // immediate mistake, whatever kind of mint it is.
     const context = `token account ${input.tokenAccount}`;
     assertTokenAccountMint(decoded, input.mint, context);
     assertTokenAccountOwner(decoded, addressOf(input.authority), context);
+    if (await mintHasConfidentialMintBurnExtension(input.rpc, input.mint, extensions)) {
+        throw confidentialMintBurnConversionError(input.mint, 'confidential withdrawal', null);
+    }
     assertConfidentialKeysMatchTokenAccount(input.keys, decoded, context);
 
     const args = {
