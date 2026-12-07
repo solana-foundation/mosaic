@@ -6,7 +6,7 @@ import { WarningText } from '@/components/ui/warning-text';
 import { TokenDisplay } from '@/types/token';
 import { updateTokenAuthority, removeTokenAuthority } from '@/features/token-management/lib/authority';
 import { checkTransferHookProgram } from '@/features/token-management/lib/transfer-hook';
-import { useTransferHookState } from '@/stores/token-extension-store';
+import { useTokenExtensionStore, useTransferHookState } from '@/stores/token-extension-store';
 import { getRpcUrl, getTokenAuthorities, type TokenAuthorities as BlockchainAuthorities } from '@/lib/solana/rpc';
 import { AuthorityType } from '@solana-program/token-2022';
 import { isAddress } from '@solana/kit';
@@ -173,9 +173,10 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
     const transactionSendingSigner = useConnectorSigner();
 
     // The hook program revoking the transfer hook authority would lock in. The store tracks it from
-    // chain and from attaches made in the Extensions tab; fall back to the token's copy until it loads.
+    // chain and from attaches made in the Extensions tab. undefined means it hasn't been read from
+    // chain yet, null means no program is attached.
     const { programId: storedHookProgramId, loaded: isHookProgramLoaded } = useTransferHookState(token.address);
-    const hookProgramId = isHookProgramLoaded ? storedHookProgramId : (token.transferHookProgramId ?? null);
+    const hookProgramId: string | null | undefined = isHookProgramLoaded ? storedHookProgramId : undefined;
     // Set when the attached hook program would fail transfers today (checked as the revoke dialog opens)
     const [hookProgramProblem, setHookProgramProblem] = useState<string | null>(null);
 
@@ -204,6 +205,11 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
             setIsLoadingAuthorities(true);
             try {
                 const blockchainAuthorities = await getTokenAuthorities(token.address, rpcUrl);
+                // Share the hook program id with the store too: the page-level read may have failed,
+                // and the revoke dialog must not treat an unread hook as "none attached".
+                useTokenExtensionStore
+                    .getState()
+                    .syncTransferHookProgramId(token.address, blockchainAuthorities.transferHookProgramId ?? null);
 
                 setAuthorities(prev =>
                     prev.map(auth => {
@@ -511,6 +517,13 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                                                                             permanent.
                                                                         </span>
                                                                     )}
+                                                                </span>
+                                                            ) : hookProgramId === undefined ? (
+                                                                <span className="block mt-2 text-red-600 dark:text-red-400">
+                                                                    Warning: couldn&apos;t read which hook program is
+                                                                    attached to this token. Revoking locks in whatever
+                                                                    is attached now, including none; check the
+                                                                    Extensions tab before revoking.
                                                                 </span>
                                                             ) : (
                                                                 <span className="block mt-2 text-red-600 dark:text-red-400">
