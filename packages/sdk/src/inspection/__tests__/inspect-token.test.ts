@@ -662,7 +662,9 @@ describe('rate-bearing extensions', () => {
                 newMultiplierEffectiveTimestamp: 0n,
             }),
         );
-        expect((await inspectToken(mockRpc, mockMintAddress)).scaledUiAmount?.authority).toBeNull();
+        const revokedScaled = await inspectToken(mockRpc, mockMintAddress);
+        expect(revokedScaled.scaledUiAmount?.authority).toBeNull();
+        expect(revokedScaled.authorities.scaledUiAmountAuthority).toBeNull();
     });
 
     it('decodes InterestBearingConfig into explicit fields', async () => {
@@ -725,6 +727,7 @@ describe('rate-bearing extensions', () => {
             newMultiplier: 5,
             newMultiplierEffectiveTimestamp: 1790072001n,
         });
+        expect(result.authorities.scaledUiAmountAuthority).toBe(mockAuthority);
     });
 
     it('projects the rates into string-safe dashboard fields', () => {

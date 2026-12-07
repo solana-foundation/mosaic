@@ -283,8 +283,11 @@ export async function inspectToken(
                     break;
                 }
 
-                case 'ScaledUiAmountConfig':
-                    extensionDetails.authority = optionalNonZeroAddress(ext.authority);
+                case 'ScaledUiAmountConfig': {
+                    const scaledUiAmountAuthority = optionalNonZeroAddress(ext.authority);
+
+                    authorities.scaledUiAmountAuthority = scaledUiAmountAuthority;
+                    extensionDetails.authority = scaledUiAmountAuthority;
                     extensionDetails.multiplier = ext.multiplier;
                     extensionDetails.newMultiplier = ext.newMultiplier;
                     extensionDetails.newMultiplierEffectiveTimestamp = ext.newMultiplierEffectiveTimestamp;
@@ -295,11 +298,12 @@ export async function inspectToken(
                     scaledUiAmount = {
                         enabled: true,
                         multiplier: ext.multiplier,
-                        authority: optionalNonZeroAddress(ext.authority),
+                        authority: scaledUiAmountAuthority,
                         newMultiplier: ext.newMultiplier,
                         newMultiplierEffectiveTimestamp: ext.newMultiplierEffectiveTimestamp,
                     };
                     break;
+                }
 
                 case 'TransferFeeConfig': {
                     // Authorities decode as plain `Address` here (OptionalNonZeroPubkey), not `Option`
