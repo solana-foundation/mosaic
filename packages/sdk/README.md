@@ -190,11 +190,7 @@ The burn authority can be rotated or removed with `getUpdateAuthorityTransaction
 
 ## Confidential balances & transfers
 
-The SDK supports the Token-2022 Confidential Transfer extension: token amounts are
-encrypted on-chain (under a per-account ElGamal + AES key pair) while remaining
-publicly auditable. On top of the standard flow (configure → deposit → apply →
-transfer → withdraw → empty), the SDK also supports **confidential mint & burn**,
-where new supply is minted straight into an encrypted balance and burned from it.
+The SDK supports the Token-2022 Confidential Transfer extension: token amounts are encrypted on-chain (under a per-account ElGamal + AES key pair) while remaining publicly auditable. On top of the standard flow (configure → deposit → apply → transfer → withdraw → empty), the SDK also supports **confidential mint & burn**, where new supply is minted straight into an encrypted balance and burned from it.
 
 > **Import path.** Everything below imports from the dedicated `@solana/mosaic-sdk/confidential` subpath — _not_ the package root. This subpath pulls in the `@solana/zk-sdk` WASM proof/crypto dependency, which is deliberately kept out of the root barrel so plain (non-confidential) imports stay lightweight.
 >
@@ -238,10 +234,7 @@ const tx2 = await new Token()
 freeConfidentialKeys(supplyKeys); // once you no longer need them for mint/burn
 ```
 
-> **`withConfidentialMintBurn` forces a confidential-only supply — there is no
-> plaintext side at all.** Such a mint tracks its total supply purely as an encrypted
-> value, so Token-2022 rejects **every** plaintext↔confidential conversion on it with
-> `IllegalMintBurnConversion`:
+> **`withConfidentialMintBurn` forces a confidential-only supply — there is no plaintext side at all.** Such a mint tracks its total supply purely as an encrypted value, so Token-2022 rejects **every** plaintext↔confidential conversion on it with `IllegalMintBurnConversion`:
 >
 > | Operation                                                     | On a `ConfidentialMintBurn` mint        |
 > | ------------------------------------------------------------- | --------------------------------------- |
@@ -252,31 +245,15 @@ freeConfidentialKeys(supplyKeys); // once you no longer need them for mint/burn
 > | `createConfidentialWithdrawInstructionPlan`                   | ✗ rejected — nowhere to withdraw to     |
 > | `createConfidentialTransferInstructionPlan`                   | ✓ supported                             |
 >
-> All six rejected builders fail fast client-side rather than emitting a doomed
-> transaction. Issuance and redemption go exclusively through
-> `createConfidentialMintInstructionPlan` / `createConfidentialBurnInstructionPlan`
-> (step 5), and **holders have no route back to a plaintext balance** — plan for that
-> before enabling the extension.
+> All six rejected builders fail fast client-side rather than emitting a doomed transaction. Issuance and redemption go exclusively through `createConfidentialMintInstructionPlan` / `createConfidentialBurnInstructionPlan` (step 5), and **holders have no route back to a plaintext balance** — plan for that before enabling the extension.
 >
-> If you instead want a **public supply with confidential balances**, use
-> `withConfidentialBalances` **without** `withConfidentialMintBurn`: mint in cleartext
-> with `createMintToTransaction`, then move value into the confidential balance with a
-> `deposit` (step 4), and back out with a `withdraw`.
+> If you instead want a **public supply with confidential balances**, use `withConfidentialBalances` **without** `withConfidentialMintBurn`: mint in cleartext with `createMintToTransaction`, then move value into the confidential balance with a `deposit` (step 4), and back out with a `withdraw`.
 
 ### 2. Derive account keys
 
-Each holder derives an ElGamal keypair + AES key from a single wallet signature —
-deterministic, never stored on-chain, and **wallet-only**: there is no owner/mint/
-token-account seed, so the same signer always derives the same account keys for
-every mint and token account it holds.
+Each holder derives an ElGamal keypair + AES key from a single wallet signature — deterministic, never stored on-chain, and **wallet-only**: there is no owner/mint/token-account seed, so the same signer always derives the same account keys for every mint and token account it holds.
 
-> A mint's **supply** keys (step 1) are not a separate derivation — they are this
-> same wallet-only derivation run against a _dedicated supply-authority wallet_.
-> Because a wallet has exactly one confidential key pair, there is no in-wallet
-> separation to rely on: reusing a balance-holding wallet as the supply authority
-> makes its balance keys and the total-supply keys the same key, so sharing account
-> keys — with an auditor, with support, in a backup — would hand over the supply too.
-> Use a separate wallet. The same applies to an auditor key.
+> A mint's **supply** keys (step 1) are not a separate derivation — they are this same wallet-only derivation run against a _dedicated supply-authority wallet_. Because a wallet has exactly one confidential key pair, there is no in-wallet separation to rely on: reusing a balance-holding wallet as the supply authority makes its balance keys and the total-supply keys the same key, so sharing account keys — with an auditor, with support, in a backup — would hand over the supply too. Use a separate wallet. The same applies to an auditor key.
 
 ```ts
 import { deriveConfidentialKeys, freeConfidentialKeys } from '@solana/mosaic-sdk/confidential';
@@ -288,11 +265,7 @@ const keys = await deriveConfidentialKeys({
 freeConfidentialKeys(keys); // release WASM memory when done
 ```
 
-> **Browser wallets.** Don't feed a UI wallet-connection framework's own `signMessage`
-> straight into `signer` above — several such libraries mishandle the Wallet
-> Standard `solana:signMessage` result or silently demote specific wallets to a
-> broken signing path. Import `@solana/mosaic-sdk/confidential/wallet-standard`
-> and wrap your framework's fallback signer with `createResilientSignMessage(owner,
+> **Browser wallets.** Don't feed a UI wallet-connection framework's own `signMessage` straight into `signer` above — several such libraries mishandle the Wallet Standard `solana:signMessage` result or silently demote specific wallets to a broken signing path. Import `@solana/mosaic-sdk/confidential/wallet-standard` and wrap your framework's fallback signer with `createResilientSignMessage(owner,
 fallbackSignMessage)`, then `createMessageSigner(owner, signMessage)` to get the
 > `MessagePartialSigner` this function needs.
 
@@ -327,9 +300,7 @@ const approvePlan = createApproveConfidentialAccountInstructionPlan({
 
 The standard confidential-balance lifecycle. All functions return an `InstructionPlan` — see [Executing plans](#executing-plans) below.
 
-> Deposit and withdraw are **not available on a `ConfidentialMintBurn` mint** (see the
-> table in step 1); on such a mint use the confidential mint/burn flow in step 5
-> instead. Everything else here works on both kinds of confidential mint.
+> Deposit and withdraw are **not available on a `ConfidentialMintBurn` mint** (see the table in step 1); on such a mint use the confidential mint/burn flow in step 5 instead. Everything else here works on both kinds of confidential mint.
 
 ```ts
 import {
@@ -396,19 +367,9 @@ const empty = await createEmptyConfidentialAccountInstructionPlan({
 
 ### 5. Confidential mint & burn
 
-Requires a mint created with both `withConfidentialBalances` and
-`withConfidentialMintBurn` (see step 1). `supplyKeys` are the supply authority's
-keys — the dedicated wallet the mint was created with, checked against the mint's
-registered supply pubkey before any proof is built; `keys` are the holder's account
-keys. The `authority` signing these instructions is still the mint authority, which
-need not be the same wallet.
+Requires a mint created with both `withConfidentialBalances` and `withConfidentialMintBurn` (see step 1). `supplyKeys` are the supply authority's keys — the dedicated wallet the mint was created with, checked against the mint's registered supply pubkey before any proof is built; `keys` are the holder's account keys. The `authority` signing these instructions is still the mint authority, which need not be the same wallet.
 
-**Mint and burn require [transaction version 1](#transaction-v1-simd-0385).** Each one is a single
-non-divisible transaction that carries the token instruction and its three proof-verify
-instructions together (about 2.5 KB, over the 1232-byte legacy/v0 limit). It lands or
-fails as a unit, funds no proof context-state accounts and leaves nothing to clean up,
-so no payer is needed for rent. Plan it with `version: 1` and set its resource limits
-with `estimateAndSetConfidentialResourceLimits` before signing, as described below.
+**Mint and burn require [transaction version 1](#transaction-v1-simd-0385).** Each one is a single non-divisible transaction that carries the token instruction and its three proof-verify instructions together (about 2.5 KB, over the 1232-byte legacy/v0 limit). It lands or fails as a unit, funds no proof context-state accounts and leaves nothing to clean up, so no payer is needed for rent. Plan it with `version: 1` and set its resource limits with `estimateAndSetConfidentialResourceLimits` before signing, as described below.
 
 ```ts
 import {
@@ -442,7 +403,7 @@ const burn = await createConfidentialBurnInstructionPlan({
 const mintTx = await planConfidentialInstructions({ instructionPlan: mint, feePayer, version: 1 });
 
 // Apply the mint's accumulated pending burn into its confidential supply (mint authority),
-// re-syncing the decryptable supply in the same plan — see the warning below.
+// refreshing the decryptable supply cache in the same plan — see the notes below.
 const applyBurn = await createApplyConfidentialPendingBurnInstructionPlan({
     rpc,
     mint: 'MintPubkey...',
@@ -454,27 +415,13 @@ const applyBurn = await createApplyConfidentialPendingBurnInstructionPlan({
 });
 ```
 
-> ⚠️ **Never omit `resyncSupply`, or your next confidential mint will be rejected
-> on-chain.** The mint keeps its supply twice: as an
-> ElGamal ciphertext (`confidentialSupply`) and as a cheap-to-decrypt AES value
-> (`decryptableSupply`). `ApplyPendingBurn` advances the ElGamal form but **cannot**
-> re-encrypt the AES form, so the two drift apart. A confidential mint's equality proof
-> is built from the AES value and checked against the ElGamal one, so once they differ
-> the proof fails verification and the mint transaction is rejected — with no hint that
-> a stale decryptable supply is the cause.
+> **Why `resyncSupply`.** The mint keeps its supply twice: as an ElGamal ciphertext (`confidentialSupply`) and as a cheap-to-decrypt AES cache (`decryptableSupply`). `ApplyPendingBurn` advances the ElGamal form but **cannot** re-encrypt the AES cache, so the cache falls behind by the applied burn. The confidential mint and burn proof builders reconcile that drift on their own (cache minus the burns applied since it was last written), but only while that difference fits in 32 bits. `resyncSupply` refreshes the cache in the same plan, so the difference stays at zero.
 >
-> `rawSupply` is asserted, not verified: the program re-encrypts whatever you pass, in
-> **raw base units** (no decimal string form). Track the true supply yourself — mint
-> amounts added, applied burn amounts subtracted — because passing the wrong value
-> leaves the mint in exactly the broken state this instruction exists to repair.
+> ⚠️ **`rawSupply` is asserted, not verified, and cannot be bound to the supply it was computed from.** The program re-encrypts whatever you pass, in **raw base units** (no decimal string form), and the instruction carries no expected prior state. A value below the true supply makes the reconciliation difference negative, and every later confidential mint and supply read fails until a correct value is written. So compute `rawSupply` right before building the plan (`decryptConfidentialMintBurnSupply` from `@solana-program/token-2022/confidential` reads the current supply), and run supply-changing operations for one mint (confidential mint, apply pending burn, supply refresh) **one at a time**: a mint that lands between the read and the refresh is overwritten with the stale value.
 >
-> If you need the two steps as separate plans (e.g. to sign them from different places),
-> omit `resyncSupply` and sequence
-> `createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan` yourself — but then
-> the ordering is on you.
+> If you need the two steps as separate plans (e.g. to sign them from different places), omit `resyncSupply` and run `createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan` yourself, under the same rules.
 >
-> The full safe cycle is therefore:
-> `confidential mint → apply pending balance → confidential burn → apply pending burn (+ re-sync)`.
+> The full cycle is therefore: `confidential mint → apply pending balance → confidential burn → apply pending burn (+ cache refresh)`.
 
 ### Credits (who may send you what)
 
@@ -519,11 +466,7 @@ if (isConfidentialTransferMint(mint)) {
 }
 ```
 
-Two guards assert that a caller's `ConfidentialKeys` are the ones a given account
-or mint was actually registered with — `assertConfidentialKeysMatchAccount(keys,
-registeredPubkey, label)` and `assertConfidentialKeysMatchSupply(...)`. The
-builders call them internally; call them yourself to fail early in a UI, before a
-wrong-wallet key surfaces as an opaque on-chain proof rejection.
+Two guards assert that a caller's `ConfidentialKeys` are the ones a given account or mint was actually registered with — `assertConfidentialKeysMatchAccount(keys, registeredPubkey, label)` and `assertConfidentialKeysMatchSupply(...)`. The builders call them internally; call them yourself to fail early in a UI, before a wrong-wallet key surfaces as an opaque on-chain proof rejection.
 
 For raw ciphertexts and their decryption there are `fetchConfidentialAccountState` (the lower-level counterpart to `inspectConfidentialAccount`) plus `decryptConfidentialBalances`, and the two primitives `decryptAesBalance` (fast and exact, for a `decryptableAvailableBalance`) and `decryptElGamalBalance` (a discrete-log search — only practical for small amounts).
 
@@ -531,13 +474,7 @@ For raw ciphertexts and their decryption there are `fetchConfidentialAccountStat
 
 ### Amounts
 
-Builders that take a user-facing amount accept a `TokenAmount` — a decimal string
-(`"1.5"`) or a raw `bigint`. Builders that re-assert the encrypted supply
-(`createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan`, and
-`resyncSupply` on apply-pending-burn) take **raw** units only. Scale with
-`tokenAmountToRaw(amount, decimals)`, which rejects non-numeric input, more
-fractional digits than the mint has decimals, and results outside `(0, 2^64)` —
-unlike the root `decimalAmountToRaw`, which silently truncates over-precision.
+Builders that take a user-facing amount accept a `TokenAmount` — a decimal string (`"1.5"`) or a raw `bigint`. Builders that re-assert the encrypted supply (`createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan`, and `resyncSupply` on apply-pending-burn) take **raw** units only. Scale with `tokenAmountToRaw(amount, decimals)`, which rejects non-numeric input, more fractional digits than the mint has decimals, and results outside `(0, 2^64)` — unlike the root `decimalAmountToRaw`, which silently truncates over-precision.
 
 <a id="executing-plans"></a>
 
@@ -610,8 +547,7 @@ const info = await inspectConfidentialAccount(rpc, 'OwnerAta...', keys);
 console.log(info?.decrypted?.availableBalance); // bigint (raw units)
 ```
 
-For a runnable end-to-end example (both the transfer flow and the mint/burn flow),
-see `packages/sdk/src/__tests__/integration/confidential.test.ts`.
+For a runnable end-to-end example (both the transfer flow and the mint/burn flow), see `packages/sdk/src/__tests__/integration/confidential.test.ts`.
 
 > **Deprecated: `confidential/proof.ts`.** `buildProofVerificationIxs`, `buildTransferProofIxs`, `buildWithdrawProofIxs`, `buildPubkeyValidityProofIxs`, `buildZeroCiphertextProofIxs` and `buildCloseContextStateInstruction` are still exported, but no builder in this SDK constructs proofs by hand any more — every operation delegates to `@solana-program/token-2022/confidential`. They remain only for callers who wired their own flows on them, and are slated for removal in a future breaking release. They are also the only remaining way to reach the sibling/inline proof mode; the supported builders all use context-state proofs.
 

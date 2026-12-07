@@ -12,9 +12,10 @@ import {
     getConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
     getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan,
 } from '@solana-program/token-2022/confidential';
-import { toSigner } from '../signers.js';
+import { addressOf, resolveSigners, toSigner } from '../signers.js';
 import { getPermissionedBurnAuthorityFromMint } from '../transaction-util.js';
 import {
+    assertTokenAccountOwner,
     getConfidentialTransferAccountElgamalPubkey,
     isConfidentialMintBurn,
     isConfidentialTransferAccount,
@@ -22,7 +23,7 @@ import {
 } from './extensions.js';
 import { assertConfidentialKeysMatchAccount, type ConfidentialKeys } from './keys.js';
 import { assertConfidentialSupplyKeysForMint, buildUpdateDecryptableSupplyPlan } from './supply.js';
-import { type TokenAmount, tokenAmountToRaw } from './util.js';
+import { type TokenAmount, assertConfidentialMintBurnAmount, tokenAmountToRaw } from './util.js';
 
 /**
  * Confidentially **burns** tokens from an account's available confidential
@@ -82,6 +83,9 @@ export async function createConfidentialBurnInstructionPlan(input: {
         fetchToken(input.rpc, input.tokenAccount),
     ]);
 
+    const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
+    assertConfidentialMintBurnAmount(amount, 'burn');
+
     // Fail fast with actionable messages rather than letting the upstream helper
     // throw deep in the stack. The mint must be confidential-mint/burn configured,
     // and (since the burned balance is confidential) also confidential-transfer
@@ -105,6 +109,9 @@ export async function createConfidentialBurnInstructionPlan(input: {
             `Token account ${input.tokenAccount} belongs to mint ${tokenDecoded.data.mint}, ` + `not ${input.mint}.`,
         );
     }
+    // Token-2022 accepts only the account owner as a confidential burn's
+    // authority; a delegate would fail on-chain after three proofs.
+    assertTokenAccountOwner(tokenDecoded, addressOf(input.authority), `token account ${input.tokenAccount}`);
     if (!isConfidentialTransferAccount(tokenDecoded)) {
         throw new Error(
             `Token account ${input.tokenAccount} is not configured for confidential transfers ` +
@@ -116,8 +123,6 @@ export async function createConfidentialBurnInstructionPlan(input: {
     if (registeredElgamalPubkey !== null) {
         assertConfidentialKeysMatchAccount(input.keys, registeredElgamalPubkey, `token account ${input.tokenAccount}`);
     }
-
-    const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
 
     const authoritySigner = toSigner(input.authority);
 
@@ -153,24 +158,17 @@ export async function createConfidentialBurnInstructionPlan(input: {
                     `authority currently configured on the mint (it may have been rotated).`,
             );
         }
-        // Self-burn: the account owner is also the mint's configured burn
-        // authority, so both slots hold the same address. Kit refuses to sign a
-        // transaction that pairs a real signer with a noop signer for one address
-        // ("Multiple distinct signers were identified for address ..."), so
-        // collapse the two slots onto a single signer, preferring whichever side
-        // the caller supplied as a real signer.
-        if (providedAuthority.address === authoritySigner.address) {
-            const sharedAuthority = typeof input.authority === 'string' ? providedAuthority : authoritySigner;
-            return getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan({
-                ...commonArgs,
-                authority: sharedAuthority,
-                permissionedBurnAuthority: sharedAuthority,
-            });
-        }
-
+        // Self-burn: when the account owner is also the mint's configured burn
+        // authority, both slots hold the same address. Kit refuses to sign a
+        // transaction that pairs a real signer with a no-op signer for one address
+        // ("Multiple distinct signers were identified for address ..."), and a
+        // no-op signer alone leaves the signature empty. resolveSigners gives both
+        // slots one object, the real signer whichever slot it came in.
+        const [authority, burnAuthority] = resolveSigners(input.authority, input.permissionedBurnAuthority);
         return getPermissionedConfidentialBurnWithInstructionOffsetProofsInstructionPlan({
             ...commonArgs,
-            permissionedBurnAuthority: providedAuthority,
+            authority,
+            permissionedBurnAuthority: burnAuthority,
         });
     }
 
@@ -182,14 +180,14 @@ export async function createConfidentialBurnInstructionPlan(input: {
  * finalizing prior confidential burns on the supply side. Signed by the mint
  * authority. No proof is required.
  *
- * ⚠️ **On its own, this desynchronizes the mint's two supply representations, and
- * the next confidential mint will fail.** `ApplyPendingBurn` advances the ElGamal
- * `confidentialSupply` but cannot re-encrypt the AES `decryptableSupply`. A
- * confidential mint's equality proof is built from the AES form and checked
- * against the ElGamal one, so once they drift the proof is **rejected on-chain**.
+ * `ApplyPendingBurn` advances the ElGamal `confidentialSupply` but cannot
+ * re-encrypt the AES `decryptableSupply` cache, so the cache falls behind by the
+ * applied burn. Upstream's proof builders reconcile that drift on their own
+ * (cache minus applied burns), but only while the burns applied since the cache
+ * was last written fit in 32 bits.
  *
- * Pass {@link resyncSupply} to get both halves in one ordered plan — the
- * recommended form, since it makes the re-sync impossible to forget:
+ * Pass {@link resyncSupply} to refresh the cache in the same ordered plan, which
+ * keeps that difference at zero:
  *
  * ```ts
  * const applyBurn = await createApplyConfidentialPendingBurnInstructionPlan({
@@ -201,10 +199,16 @@ export async function createConfidentialBurnInstructionPlan(input: {
  * await step(applyBurn);
  * ```
  *
- * Omitting it returns the bare `ApplyPendingBurn` as a `singleInstructionPlan`,
- * in which case the caller **must** itself follow up with
- * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan} before
- * the next confidential mint.
+ * Omitting it returns the bare `ApplyPendingBurn` as a `singleInstructionPlan`.
+ * The cache then stays stale until
+ * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan} runs,
+ * which is fine for small burns but stops mints and supply reads once the
+ * unrefreshed burns exceed 32 bits.
+ *
+ * `rawSupply` is asserted, not verified, and the refresh cannot be bound to the
+ * supply it was computed from: run supply-changing operations for one mint one
+ * at a time (see the warning on
+ * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan}).
  */
 export async function createApplyConfidentialPendingBurnInstructionPlan(input: {
     rpc: Rpc<SolanaRpcApi>;
@@ -213,11 +217,10 @@ export async function createApplyConfidentialPendingBurnInstructionPlan(input: {
     /** The mint authority. A bare address becomes a no-op signer. */
     authority: Address | TransactionSigner;
     /**
-     * Re-assert the AES `decryptableSupply` in the same plan, immediately after
-     * the `ApplyPendingBurn` — repairing the desync this instruction otherwise
-     * leaves behind. Omit only if you sequence
-     * {@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan}
-     * yourself.
+     * Refresh the AES `decryptableSupply` cache in the same plan, immediately
+     * after the `ApplyPendingBurn`, so it matches the ElGamal supply again.
+     * Omit it to leave the refresh for later
+     * ({@link createUpdateConfidentialMintBurnDecryptableSupplyInstructionPlan}).
      */
     resyncSupply?: {
         /**
@@ -254,12 +257,11 @@ export async function createApplyConfidentialPendingBurnInstructionPlan(input: {
         return applyPlan;
     }
     // Non-divisibly sequential: a planner must not split these across
-    // transactions. `ApplyPendingBurn` never writes `decryptableSupply` (see
-    // the warning above), so the ordering isn't about one overwriting the
-    // other — it's that the resync's `rawSupply` must reflect the supply
-    // *after* this apply. If the two land in separate transactions and the
-    // second fails or expires, `decryptableSupply` is left stale and every
-    // later confidential mint fails on-chain with an opaque proof error.
+    // transactions. `ApplyPendingBurn` never writes `decryptableSupply`, so the
+    // ordering isn't about one overwriting the other — it's that the refresh's
+    // `rawSupply` must reflect the supply *after* this apply. Landing only the
+    // apply would leave the cache stale; landing only the refresh would write a
+    // value below the true supply, which breaks reconciliation outright.
     return nonDivisibleSequentialInstructionPlan([
         applyPlan,
         buildUpdateDecryptableSupplyPlan({

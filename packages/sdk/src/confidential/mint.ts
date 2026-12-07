@@ -9,7 +9,7 @@ import {
     isConfidentialTransferMint,
 } from './extensions.js';
 import { assertConfidentialKeysMatchSupply, type ConfidentialKeys } from './keys.js';
-import { type TokenAmount, tokenAmountToRaw } from './util.js';
+import { type TokenAmount, assertConfidentialMintBurnAmount, tokenAmountToRaw } from './util.js';
 
 /**
  * Confidentially **mints** tokens directly into a confidential balance,
@@ -63,6 +63,9 @@ export async function createConfidentialMintInstructionPlan(input: {
         fetchToken(input.rpc, input.destinationToken),
     ]);
 
+    const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
+    assertConfidentialMintBurnAmount(amount, 'mint');
+
     // Fail fast with actionable messages rather than letting the upstream helper
     // throw deep in the stack. The mint must be confidential-mint/burn configured,
     // and (since the minted balance is confidential) also confidential-transfer
@@ -101,8 +104,6 @@ export async function createConfidentialMintInstructionPlan(input: {
     if (registeredSupplyPubkey !== null) {
         assertConfidentialKeysMatchSupply(input.supplyKeys, registeredSupplyPubkey, input.mint);
     }
-
-    const amount = tokenAmountToRaw(input.amount, mintDecoded.data.decimals);
 
     return getConfidentialMintWithInstructionOffsetProofsInstructionPlan({
         token: input.destinationToken,

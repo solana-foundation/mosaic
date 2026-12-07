@@ -185,6 +185,13 @@ describe('confidential mint/burn guard on plaintext mint & burn', () => {
             await expect(isConfidentialMintBurnMint(rpc, mint)).resolves.toBe(false);
         });
 
+        test('reads the mint at confirmed commitment, like getMintDetails', async () => {
+            const { fetchMint } = await import('@solana-program/token-2022');
+            const { isConfidentialMintBurnMint } = await import('../../transaction-util.js');
+            await isConfidentialMintBurnMint(rpc, mint);
+            expect(fetchMint).toHaveBeenLastCalledWith(rpc, mint, { commitment: 'confirmed' });
+        });
+
         test('is false when the mint has no extensions', async () => {
             mockMintExtensions = [];
             const { isConfidentialMintBurnMint } = await import('../../transaction-util.js');

@@ -43,6 +43,7 @@ import {
     createConfidentialWithdrawInstructionPlan,
     createConfigureConfidentialAccountInstructionPlan,
     createEmptyConfidentialAccountInstructionPlan,
+    decryptAesBalance,
     decryptElGamalBalance,
     deriveConfidentialKeys,
     estimateAndSetConfidentialResourceLimits,
@@ -320,6 +321,21 @@ async function waitForToken2022Account(rpc: Rpc<SolanaRpcApi>, account: Address)
         await sleep(1_000);
     }
     throw new Error(`Account ${account} not visible as a Token-2022 account in time`);
+}
+
+/** Decrypts a `ConfidentialMintBurn` mint's AES `decryptableSupply` cache with the supply keys. */
+async function readDecryptableSupply(
+    rpc: Rpc<SolanaRpcApi>,
+    mint: Address,
+    supplyKeys: ConfidentialKeys,
+): Promise<bigint> {
+    const decoded = await withBackoff('fetchMint', () => fetchMint(rpc, mint, { commitment: 'confirmed' }));
+    const extensions = decoded.data.extensions.__option === 'Some' ? decoded.data.extensions.value : [];
+    const ext = extensions.find(e => e.__kind === 'ConfidentialMintBurn');
+    if (ext?.__kind !== 'ConfidentialMintBurn') {
+        throw new Error(`Mint ${mint} has no ConfidentialMintBurn extension`);
+    }
+    return decryptAesBalance(supplyKeys.aes, new Uint8Array(ext.decryptableSupply));
 }
 
 /**
@@ -733,16 +749,15 @@ describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
             expect(afterBurn?.decrypted?.availableBalance).toBe(CONFIDENTIAL_MINT_AMOUNT - CONFIDENTIAL_BURN_AMOUNT);
 
             // 6. Apply the mint's pending burn on the supply side (mint authority),
-            //    re-syncing the AES "decryptable supply" in the same plan.
+            //    refreshing the AES "decryptable supply" cache in the same plan.
             //
             //    `ApplyPendingBurn` alone advances the ElGamal supply but leaves the
-            //    AES value stale, and a confidential mint's equality proof is built
-            //    from the AES value and checked against the ElGamal one — so step 7
-            //    would be rejected on-chain while the two disagree. Passing
-            //    `resyncSupply` is what makes that impossible to forget; dropping it
-            //    here must fail the test, which is what makes this a regression gate
-            //    rather than decoration.
+            //    AES cache at its old value. The next mint's proof builder reconciles
+            //    that drift itself while the applied burns fit in 32 bits, so a
+            //    successful step 7 does not prove the refresh ran: read the cache
+            //    before and after instead.
             const supplyAfterBurn = CONFIDENTIAL_MINT_AMOUNT - CONFIDENTIAL_BURN_AMOUNT;
+            expect(await readDecryptableSupply(rpc, mint.address, supplyKeys)).toBe(CONFIDENTIAL_MINT_AMOUNT);
             await step(
                 'apply-pending-burn-with-resync',
                 payer,
@@ -754,8 +769,9 @@ describeSkipIf(!RUN)('confidential transfer (devnet e2e)', () => {
                 }),
             );
 
-            // 7. Mint again after the re-sync: proves the supply representations are
-            //    back in agreement and the documented cycle is actually repeatable.
+            expect(await readDecryptableSupply(rpc, mint.address, supplyKeys)).toBe(supplyAfterBurn);
+
+            // 7. Mint again after the refresh: proves the documented cycle is repeatable.
             await atomicV1Step(
                 'confidential-mint-after-resync',
                 payer,

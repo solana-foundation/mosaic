@@ -244,6 +244,46 @@ describe('confidential operation builders', () => {
             const data = getConfidentialDepositInstructionDataDecoder().decode(plan.instruction.data);
             expect(data.amount).toBe(42n);
         });
+
+        it('rejects a token account of a different mint', async () => {
+            mockTokenByAddr[SOURCE_TOKEN] = { data: { ...mockSourceToken.data, mint: OTHER_MINT } };
+            await expect(
+                createConfidentialDepositInstructionPlan({
+                    rpc,
+                    mint: MINT,
+                    tokenAccount: SOURCE_TOKEN,
+                    authority: AUTHORITY,
+                    amount: '1',
+                }),
+            ).rejects.toThrow(
+                `The token account ${SOURCE_TOKEN} holds mint ${OTHER_MINT}, not the requested mint ${MINT}.`,
+            );
+        });
+
+        it('rejects an authority that does not own the token account', async () => {
+            await expect(
+                createConfidentialDepositInstructionPlan({
+                    rpc,
+                    mint: MINT,
+                    tokenAccount: SOURCE_TOKEN,
+                    authority: DEST_OWNER,
+                    amount: '1',
+                }),
+            ).rejects.toThrow(
+                `The token account ${SOURCE_TOKEN} is owned by ${AUTHORITY}, not the authority ${DEST_OWNER}.`,
+            );
+        });
+
+        it('accepts the owner given as a signer', async () => {
+            const plan: any = await createConfidentialDepositInstructionPlan({
+                rpc,
+                mint: MINT,
+                tokenAccount: SOURCE_TOKEN,
+                authority: createMockSigner(AUTHORITY),
+                amount: 1n,
+            });
+            expect(plan.kind).toBe('single');
+        });
     });
 
     describe('configure-account', () => {
@@ -476,6 +516,30 @@ describe('confidential operation builders', () => {
                     amount: '1',
                 }),
             ).rejects.toThrow(/createConfidentialMintInstructionPlan \/ createConfidentialBurnInstructionPlan/);
+        });
+
+        // The account checks run before the mint-burn guard, so a wrong account
+        // or authority is reported as such even on a ConfidentialMintBurn mint.
+        it('reports a wrong-mint account before the mint-burn guard', async () => {
+            mockTokenByAddr[SOURCE_TOKEN] = { data: { ...mockSourceToken.data, mint: OTHER_MINT } };
+            const common = { mint: MINT, tokenAccount: SOURCE_TOKEN, authority: AUTHORITY, amount: '1' };
+            await expect(createConfidentialDepositInstructionPlan({ rpc, ...common })).rejects.toThrow(
+                /holds mint .* not the requested mint/,
+            );
+            await expect(
+                createConfidentialWithdrawInstructionPlan({ rpc: rpc as never, payer, ...common, keys: fakeKeys }),
+            ).rejects.toThrow(/holds mint .* not the requested mint/);
+        });
+
+        it('reports a non-owner authority before the mint-burn guard', async () => {
+            const common = { mint: MINT, tokenAccount: SOURCE_TOKEN, authority: DEST_OWNER, amount: '1' };
+            await expect(createConfidentialDepositInstructionPlan({ rpc, ...common })).rejects.toThrow(
+                /is owned by .* not the authority/,
+            );
+            await expect(
+                createConfidentialWithdrawInstructionPlan({ rpc: rpc as never, payer, ...common, keys: fakeKeys }),
+            ).rejects.toThrow(/is owned by .* not the authority/);
+            expect(getConfidentialWithdrawInstructionPlan).not.toHaveBeenCalled();
         });
 
         it('still allows a confidential transfer (not a plaintext conversion)', async () => {
