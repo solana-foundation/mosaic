@@ -27,7 +27,9 @@ type UpstreamRecordProofOptions = Pick<
  * version-1 transactions carry the limit in a header field with 4096 bytes to
  * spare. In both cases this option only adds transactions and rent churn.
  *
- * Supported by the confidential transfer and withdraw builders. On a fee-bearing
+ * Supported by the confidential transfer and withdraw builders. Mint and burn
+ * verify their proofs inside one version-1 transaction instead, so they have no
+ * record-backed form. On a fee-bearing
  * mint the transfer's range proof is always record-backed (upstream gives the
  * fee-aware variant no inline form), so there this option only overrides the
  * record's payer, authority and rent receiver.
@@ -82,16 +84,43 @@ export function tokenAmountToRaw(amount: TokenAmount, decimals: number): bigint 
 }
 
 /**
+ * Largest raw amount a confidential mint or burn accepts: `2^48 - 1`. The
+ * amount is split into a 16-bit low and a 32-bit high part, each encrypted and
+ * range-proven separately, so anything wider cannot be represented.
+ */
+export const MAX_CONFIDENTIAL_MINT_BURN_AMOUNT = (1n << 48n) - 1n;
+
+/**
+ * Throws unless `amount` fits the confidential mint/burn cap
+ * ({@link MAX_CONFIDENTIAL_MINT_BURN_AMOUNT}). The mint and burn builders call
+ * it before any other check, so an oversized amount fails with a message naming
+ * the cap instead of deep inside proof generation.
+ */
+export function assertConfidentialMintBurnAmount(amount: bigint, operation: 'mint' | 'burn'): void {
+    if (amount > MAX_CONFIDENTIAL_MINT_BURN_AMOUNT) {
+        throw new Error(
+            `Confidential ${operation} amount ${amount} exceeds the 2^48 − 1 ` +
+                `(${MAX_CONFIDENTIAL_MINT_BURN_AMOUNT}) raw-unit cap. Split it into several ${operation}s.`,
+        );
+    }
+}
+
+/**
  * Resolves a {@link TokenAmount} to a raw `bigint`, fetching the mint to read
- * its decimals. Returns the resolved raw amount and the decimals. When the mint
- * has already been fetched, prefer {@link tokenAmountToRaw} to avoid a second
- * RPC.
+ * its decimals. Returns the resolved raw amount, the decimals, and the mint's
+ * jsonParsed `extensions` (so callers can fail fast on extension prerequisites
+ * without a second mint read). When the mint has already been fetched, prefer
+ * {@link tokenAmountToRaw} to avoid a second RPC.
  */
 export async function resolveRawAmount(
     rpc: Rpc<SolanaRpcApi>,
     mint: Address,
     amount: TokenAmount,
-): Promise<{ rawAmount: bigint; decimals: number }> {
-    const { decimals } = await getMintDetails(rpc, mint);
-    return { rawAmount: tokenAmountToRaw(amount, decimals), decimals };
+): Promise<{
+    rawAmount: bigint;
+    decimals: number;
+    extensions: Array<{ extension: string; state?: Record<string, unknown> }>;
+}> {
+    const { decimals, extensions } = await getMintDetails(rpc, mint);
+    return { rawAmount: tokenAmountToRaw(amount, decimals), decimals, extensions };
 }
