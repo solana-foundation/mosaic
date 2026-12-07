@@ -118,3 +118,16 @@ export function formatRateSummaryLines(
     }
     return lines;
 }
+
+// Summary lines for the transfer hook, if the mint has the extension
+export function formatTransferHookSummaryLines(
+    inspection: Pick<TokenInspectionResult, 'transferHook'>,
+): [string, string][] {
+    const { transferHook } = inspection;
+    if (!transferHook) return [];
+    return [
+        ['Transfer Hook', transferHook.programId ?? 'inactive (no hook program)'],
+        // Without an authority the program id can never be changed or cleared again
+        ['Transfer Hook Authority', transferHook.authority ?? 'None (revoked, program id is fixed)'],
+    ];
+}

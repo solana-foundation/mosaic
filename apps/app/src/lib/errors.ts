@@ -15,8 +15,9 @@ export const SILENT_ERROR_PATTERNS: (string | RegExp)[] = [
     // Exact string matches (case-insensitive)
     'Mint account not found',
     'Not a Token-2022 mint',
-    // RegExp patterns with word boundaries for precise matching
-    // Example: /\bMint account not found\b/i for case-insensitive word-boundary matching
+    // The SDK's inspectToken wording for the same two cases
+    /^Mint account not found at address: /,
+    /^Invalid mint account\. Program owner: /,
 ];
 
 /**

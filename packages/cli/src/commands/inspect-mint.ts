@@ -4,7 +4,12 @@ import ora from 'ora';
 import { createRpcClient } from '../utils/rpc.js';
 import { type Address } from '@solana/kit';
 import { inspectToken, TOKEN_TYPE_LABELS, type TokenInspectionResult, type TokenType } from '@solana/mosaic-sdk';
-import { formatLabel, formatRateSummaryLines, formatValue } from '../utils/inspect-format.js';
+import {
+    formatLabel,
+    formatRateSummaryLines,
+    formatTransferHookSummaryLines,
+    formatValue,
+} from '../utils/inspect-format.js';
 
 interface InspectMintOptions {
     mintAddress: string;
@@ -71,7 +76,10 @@ function render(inspection: TokenInspectionResult): void {
     console.log(`   ${chalk.bold('Pausable:')} ${inspection.isPausable ? 'yes' : 'no'}`);
     console.log(`   ${chalk.bold('ACL Mode:')} ${inspection.aclMode}`);
     console.log(`   ${chalk.bold('SRFC-37 (Token ACL):')} ${inspection.enableSrfc37 ? 'enabled' : 'disabled'}`);
-    for (const [label, value] of formatRateSummaryLines(inspection)) {
+    for (const [label, value] of [
+        ...formatRateSummaryLines(inspection),
+        ...formatTransferHookSummaryLines(inspection),
+    ]) {
         console.log(`   ${chalk.bold(`${label}:`)} ${value}`);
     }
 

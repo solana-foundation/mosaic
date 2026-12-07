@@ -263,8 +263,8 @@ describe('Template options integration tests', () => {
                 const details = await transferHook();
                 expect(details).toBeDefined();
                 expect(details?.authority).toBe(hookAuthority);
-                // Token-2022 stores "no program" as the all-zero address.
-                expect(details?.programId).toBe('11111111111111111111111111111111');
+                // Token-2022 stores "no program" as the all-zero address, which inspectToken reports as null.
+                expect(details?.programId).toBeNull();
             },
             DEFAULT_TIMEOUT,
         );

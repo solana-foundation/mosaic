@@ -27,6 +27,18 @@
                 "SOLANA_VALIDATOR_STARTUP_TIMEOUT_MS"
             ]
         },
+        "@solana/mosaic-cli#test:integration": {
+            "dependsOn": ["^build", "@solana/mosaic-sdk#test:integration"],
+            "cache": false,
+            "env": [
+                "SOLANA_RPC_URL",
+                "SOLANA_WS_URL",
+                "SOLANA_RPC_PORT",
+                "TEST_BACKEND",
+                "SOLANA_VALIDATOR_ARGS",
+                "SOLANA_VALIDATOR_STARTUP_TIMEOUT_MS"
+            ]
+        },
         "test:integration:surfpool": {
             "dependsOn": ["^build"],
             "cache": false,

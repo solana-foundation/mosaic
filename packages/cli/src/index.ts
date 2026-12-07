@@ -18,6 +18,7 @@ import { removeCommand as removeFromBlocklistCommand } from './commands/blocklis
 import { addCommand as addToAllowlistCommand } from './commands/allowlist/add.js';
 import { removeCommand as removeFromAllowlistCommand } from './commands/allowlist/remove.js';
 import { controlCommand } from './commands/control/index.js';
+import { transferHookCommand } from './commands/transfer-hook/index.js';
 
 const program = new Command();
 
@@ -52,6 +53,7 @@ program.addCommand(forceTransferCommand);
 program.addCommand(burnCommand);
 program.addCommand(forceBurnCommand);
 program.addCommand(controlCommand);
+program.addCommand(transferHookCommand);
 program.addCommand(inspectMintCommand);
 program.addCommand(tokenAclCommand);
 program.addCommand(ablCommand);

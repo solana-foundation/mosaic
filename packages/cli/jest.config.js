@@ -5,6 +5,8 @@ export default {
     testEnvironment: 'node',
     roots: ['<rootDir>/src'],
     testMatch: ['**/__tests__/**/*.test.ts'],
+    // Validator suites run through jest.integration.config.js (`pnpm test:integration`)
+    testPathIgnorePatterns: ['/node_modules/', '/__tests__/integration/'],
     transform: {
         '^.+\\.ts$': [
             'ts-jest',
