@@ -23,6 +23,7 @@ import {
 import { fetchMint, findAssociatedTokenPda, TOKEN_2022_PROGRAM_ADDRESS } from '@solana-program/token-2022';
 import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
 import { TOKEN_ACL_PROGRAM_ID } from './token-acl/utils.js';
+import type { DecodedMint } from './confidential/extensions.js';
 
 /**
  * Converts a compiled Solana transaction to a base58-encoded string.
@@ -275,12 +276,9 @@ export async function getMintDetails(rpc: Rpc<SolanaRpcApi>, mint: Address, comm
  * @returns Promise resolving to true if the mint has the ConfidentialMintBurn extension
  */
 export async function isConfidentialMintBurnMint(rpc: Rpc<SolanaRpcApi>, mint: Address): Promise<boolean> {
-    const { data } = await fetchMint(rpc, mint);
+    const { data } = await fetchMint(rpc, mint, { commitment: 'confirmed' });
     return data.extensions.__option === 'Some' && data.extensions.value.some(e => e.__kind === 'ConfidentialMintBurn');
 }
-
-/** A mint account as decoded by `fetchMint` / `decodeMint`. */
-export type DecodedMint = Awaited<ReturnType<typeof fetchMint>>;
 
 /**
  * Returns the `PermissionedBurn` extension's configured authority on an
