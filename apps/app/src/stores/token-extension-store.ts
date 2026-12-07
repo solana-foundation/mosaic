@@ -41,6 +41,8 @@ interface TransferHookState {
     programId: string | null;
     /** Whether programId reflects chain data yet (see syncTransferHookProgramId). */
     loaded: boolean;
+    /** When the last hook update from this app confirmed (ms epoch), see syncTransferHookProgramId. */
+    updatedAt: number | null;
     isUpdating: boolean;
     error: string | null;
 }
@@ -70,6 +72,7 @@ function createDefaultExtensionState(): ExtensionState {
         transferHook: {
             programId: null,
             loaded: false,
+            updatedAt: null,
             isUpdating: false,
             error: null,
         },
@@ -98,7 +101,7 @@ interface TokenExtensionStore {
     syncScaledUiMultiplier: (mint: string, readStartedAt: number) => void;
 
     // Transfer Hook actions
-    syncTransferHookProgramId: (mint: string, programId: string | null) => void;
+    syncTransferHookProgramId: (mint: string, programId: string | null, readStartedAt: number) => void;
     fetchTransferHookState: (mint: string, rpcUrl: string) => Promise<void>;
     updateTransferHookProgram: (
         mint: string,
@@ -322,12 +325,13 @@ export const useTokenExtensionStore = create<TokenExtensionStore>()(
         },
 
         // Sync the transfer hook program id from freshly fetched on-chain data. Called on every
-        // chain fetch (initial load and reloads) so changes made outside the app show up; skipped
-        // while an update is in flight so a fetch can't clobber the result of that update.
-        syncTransferHookProgramId: (mint, programId) => {
+        // chain fetch (initial load and reloads) so changes made outside the app show up. Skipped
+        // while an update is in flight, and for a read that started before the last update
+        // confirmed, so a slow fetch can't clobber the result of that update.
+        syncTransferHookProgramId: (mint, programId, readStartedAt) => {
             set(state => {
                 const ext = ensureExtension(state, mint);
-                if (!ext.transferHook.isUpdating) {
+                if (!ext.transferHook.isUpdating && (ext.transferHook.updatedAt ?? 0) < readStartedAt) {
                     // Clear a load failure left by an earlier fetch, but keep update errors visible.
                     if (!ext.transferHook.loaded) ext.transferHook.error = null;
                     ext.transferHook.programId = programId;
@@ -345,8 +349,9 @@ export const useTokenExtensionStore = create<TokenExtensionStore>()(
             });
 
             try {
+                const readStartedAt = Date.now();
                 const authorities = await getTokenAuthorities(mint, rpcUrl);
-                get().syncTransferHookProgramId(mint, authorities.transferHookProgramId ?? null);
+                get().syncTransferHookProgramId(mint, authorities.transferHookProgramId ?? null, readStartedAt);
             } catch (error) {
                 set(state => {
                     const ext = ensureExtension(state, mint);
@@ -376,6 +381,7 @@ export const useTokenExtensionStore = create<TokenExtensionStore>()(
                 onSuccess: transferHook => {
                     (transferHook as TransferHookState).programId = options.programId;
                     (transferHook as TransferHookState).loaded = true;
+                    (transferHook as TransferHookState).updatedAt = Date.now();
                 },
                 onFailure: () => {
                     // No optimistic update to revert
@@ -441,6 +447,7 @@ const DEFAULT_SCALED_UI_STATE: ScaledUiAmountState = {
 const DEFAULT_TRANSFER_HOOK_STATE: TransferHookState = {
     programId: null,
     loaded: false,
+    updatedAt: null,
     isUpdating: false,
     error: null,
 };

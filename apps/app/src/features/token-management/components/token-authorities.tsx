@@ -199,17 +199,27 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
 
     // Fetch current authorities from blockchain
     useEffect(() => {
+        // Set on cleanup: a read still in flight when the user leaves the tab, or when the mint or
+        // RPC changes, must not overwrite newer state.
+        let cancelled = false;
+
         const fetchAuthorities = async () => {
             if (!token.address) return;
 
             setIsLoadingAuthorities(true);
             try {
+                const readStartedAt = Date.now();
                 const blockchainAuthorities = await getTokenAuthorities(token.address, rpcUrl);
+                if (cancelled) return;
                 // Share the hook program id with the store too: the page-level read may have failed,
                 // and the revoke dialog must not treat an unread hook as "none attached".
                 useTokenExtensionStore
                     .getState()
-                    .syncTransferHookProgramId(token.address, blockchainAuthorities.transferHookProgramId ?? null);
+                    .syncTransferHookProgramId(
+                        token.address,
+                        blockchainAuthorities.transferHookProgramId ?? null,
+                        readStartedAt,
+                    );
 
                 setAuthorities(prev =>
                     prev.map(auth => {
@@ -226,15 +236,19 @@ export function TokenAuthorities({ setError, token }: TokenAuthoritiesProps) {
                     }),
                 );
             } catch (error) {
+                if (cancelled) return;
                 // Silently handles expected errors like "Mint account not found" or "Not a Token-2022 mint"
                 // These indicate the token may not exist on this network - continue with local data
                 handleError(error, setError, 'Failed to fetch authorities');
             } finally {
-                setIsLoadingAuthorities(false);
+                if (!cancelled) setIsLoadingAuthorities(false);
             }
         };
 
         fetchAuthorities();
+        return () => {
+            cancelled = true;
+        };
     }, [token.address, rpcUrl, setError]);
 
     const startEditing = (index: number) => {
