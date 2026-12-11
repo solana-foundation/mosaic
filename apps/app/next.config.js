@@ -25,7 +25,15 @@ const nextConfig = {
         // while keeping the import a runtime miss, so the connector's own
         // "WalletConnect is enabled but … not installed" error still applies
         // should WalletConnect ever be switched on without installing it.
-        config.plugins.push(new webpack.IgnorePlugin({ resourceRegExp: /^@walletconnect\/universal-provider$/ }));
+        //
+        // Its optional `@solana/web3.js` peer is handled the same way. The
+        // connector only does `await import('@solana/web3.js')` to hand a
+        // signed transaction back as a web3.js object when the caller passed
+        // one in. This app passes Kit transactions only, and the root
+        // `pnpm.overrides` keeps web3.js out of the tree (HOO-3127).
+        config.plugins.push(
+            new webpack.IgnorePlugin({ resourceRegExp: /^(@walletconnect\/universal-provider|@solana\/web3\.js)$/ }),
+        );
 
         // The SDK is consumed from source (transpilePackages + the tsconfig
         // paths alias) but its relative imports carry explicit `.js`
