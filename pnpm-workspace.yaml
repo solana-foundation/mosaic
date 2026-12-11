@@ -12,7 +12,7 @@ onlyBuiltDependencies: []
 # Reviewed and kept unbuilt (pnpm 10 already skipped their scripts). Each install
 # script is only a fallback: esbuild (via tsx) and unrs-resolver (via
 # eslint-config-next) load their native binary from a platform optional dependency;
-# bufferutil and utf-8-validate (via rpc-websockets) load bundled prebuilds, and
+# bufferutil and utf-8-validate (optional ws peers, via @solana/kit) load bundled prebuilds, and
 # ws falls back to plain JS without them.
 ignoredBuiltDependencies:
   - bufferutil
