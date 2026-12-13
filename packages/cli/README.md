@@ -37,6 +37,11 @@ Note that all commands expect the fee payer to be the authority for the action e
 --fee-payer <address>   # Fee payer address to use with --raw-tx
 ```
 
+Exceptions in `--raw-tx` mode:
+
+- The `create` commands ignore `--authority` and `--fee-payer`. They build the transaction for `--mint-authority`, so pass it explicitly, and pass `--mint-keypair`: the new mint must co-sign, and a generated mint keypair is not saved.
+- `control resume` and `allowlist`/`blocklist` `add`/`remove` use the authority as the fee payer and ignore `--fee-payer`.
+
 ## Quick start
 
 ```bash
