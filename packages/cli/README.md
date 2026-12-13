@@ -30,6 +30,11 @@ Note that all commands expect the fee payer to be the authority for the action e
 ```bash
 --rpc-url <url>    # RPC endpoint (default: https://api.devnet.solana.com or Solana CLI config)
 --keypair <path>   # Path to keypair JSON (default: Solana CLI keypair path)
+
+# Build an unsigned transaction instead of sending it (e.g. for a multisig or hardware wallet)
+--raw-tx <b64|b58>      # Print the unsigned transaction in this encoding
+--authority <address>   # Authority address to use with --raw-tx
+--fee-payer <address>   # Fee payer address to use with --raw-tx
 ```
 
 ## Quick start
@@ -71,6 +76,7 @@ mosaic create stablecoin \
   --symbol <symbol> \
   [--decimals <number=6>] \
   [--uri <uri>] \
+  [--acl-mode <allowlist|blocklist=blocklist>] \
   [--mint-authority <address>] \
   [--metadata-authority <address>] \
   [--pausable-authority <address>] \
@@ -96,7 +102,7 @@ mosaic create tokenized-security \
   --symbol <symbol> \
   [--decimals <number=6>] \
   [--uri <uri>] \
-  [--acl-mode <allowlist|blocklist>]
+  [--acl-mode <allowlist|blocklist>] \
   [--mint-authority <address>] \
   [--metadata-authority <address>] \
   [--pausable-authority <address>] \
@@ -185,11 +191,30 @@ mosaic token-acl set-gating-program --mint <mint> --gating-program <address>
 # Enable permissionless thaw on a mint
 mosaic token-acl enable-permissionless-thaw --mint <mint>
 
+# Freeze a token account (authority required)
+mosaic token-acl freeze --token-account <ata>
+
 # Thaw a frozen token account (authority required)
 mosaic token-acl thaw --token-account <ata>
 
 # Permissionless thaw for your own ATA (if enabled)
 mosaic token-acl thaw-permissionless --mint <mint>
+```
+
+### Pause control
+
+For mints created with the Pausable extension. `pause` and `resume` are signed by the pausable authority.
+
+```bash
+# Pause all transfers of a mint. Without --skip-warning the command only
+# prints what pausing does and exits without sending anything.
+mosaic control pause --mint-address <mint> [--skip-warning]
+
+# Resume transfers
+mosaic control resume --mint-address <mint>
+
+# Show whether the mint is currently paused
+mosaic control status --mint-address <mint>
 ```
 
 ## Configuration and keys
