@@ -110,6 +110,7 @@ await createTokenizedSecurityInitTransaction(
     feePayer.address,
     mint,
     feePayer,
+    undefined, // freezeAuthority?: Address (positional, comes before the options object)
     {
         aclMode: 'blocklist',
         scaledUiAmount: {
