@@ -39,7 +39,7 @@ Note that all commands expect the fee payer to be the authority for the action e
 
 Exceptions in `--raw-tx` mode:
 
-- The `create` commands ignore `--authority` and `--fee-payer`. They build the transaction for `--mint-authority`, so pass it explicitly, and pass `--mint-keypair`: the new mint must co-sign, and a generated mint keypair is not saved.
+- The `create` commands ignore `--authority` and `--fee-payer`. They build the transaction for `--mint-authority`, so pass it explicitly, and pass `--mint-keypair`: the new mint must co-sign, and a generated mint keypair is not saved. The output is only the encoded transaction, so read the mint address from the `--mint-keypair` file. With `--enable-srfc37`, the Token ACL and ABL setup is part of that same transaction (see [Note on templates and side-effects](#note-on-templates-and-side-effects)).
 - `control resume` and `allowlist`/`blocklist` `add`/`remove` use the authority as the fee payer and ignore `--fee-payer`.
 
 ## Quick start
@@ -61,12 +61,14 @@ mosaic mint \
 
 ### Note on templates and side-effects
 
-If your signer (fee payer) is also the mint authority, the create commands will additionally:
+With `--enable-srfc37 true`, the create commands add these steps to the create transaction itself, so they are also part of a `--raw-tx` transaction:
 
 - create Token ACL config and set gating program to the ABL program
 - create an ABL list (allowlist for Arcade, configurable for Stablecoin and Tokenized Security)
 - set ABL extra metas on the mint
 - enable Token ACL permissionless thaw
+
+The mint authority stays the authority for this setup, and the fee payer funds the new accounts. Without the flag (the default), the transaction only creates the mint. The CLI reads the flag's value as text, so `--enable-srfc37 false` also turns it on: leave the flag out to keep it off.
 
 ## Command reference
 
@@ -87,6 +89,7 @@ mosaic create stablecoin \
   [--pausable-authority <address>] \
   [--confidential-balances-authority <address>] \
   [--permanent-delegate-authority <address>] \
+  [--enable-srfc37 true] \
   [--mint-keypair <path>]
 
 # Arcade Token (metadata, pausable, permanent delegate, allowlist)
@@ -99,6 +102,7 @@ mosaic create arcade-token \
   [--metadata-authority <address>] \
   [--pausable-authority <address>] \
   [--permanent-delegate-authority <address>] \
+  [--enable-srfc37 true] \
   [--mint-keypair <path>]
 
 # Tokenized Security (stablecoin set + Permissioned Burn + Scaled UI Amount)
@@ -107,7 +111,7 @@ mosaic create tokenized-security \
   --symbol <symbol> \
   [--decimals <number=6>] \
   [--uri <uri>] \
-  [--acl-mode <allowlist|blocklist>] \
+  [--acl-mode <allowlist|blocklist=blocklist>] \
   [--mint-authority <address>] \
   [--metadata-authority <address>] \
   [--pausable-authority <address>] \
@@ -116,6 +120,7 @@ mosaic create tokenized-security \
   [--permissioned-burn-authority <address>] \
   [--multiplier <number=1>] \
   [--scaled-ui-amount-authority <address>] \
+  [--enable-srfc37 true] \
   [--mint-keypair <path>]
 ```
 
@@ -212,7 +217,8 @@ For mints created with the Pausable extension. `pause` and `resume` are signed b
 
 ```bash
 # Pause all transfers of a mint. Without --skip-warning the command only
-# prints what pausing does and exits without sending anything.
+# prints what pausing does and exits without sending anything. With --raw-tx
+# the warning is skipped and the unsigned transaction is always printed.
 mosaic control pause --mint-address <mint> [--skip-warning]
 
 # Resume transfers
