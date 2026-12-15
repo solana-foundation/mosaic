@@ -14,8 +14,8 @@ const mockGetWallets = getWallets as jest.Mock;
 
 const OWNER = 'FAKE_OWNER_ADDRESS' as Address;
 // The one and only canonical key-derivation message: the wallet-only scheme
-// has no seed, so this is always ConfidentialKeys.signerMessage(empty).
-const MESSAGE = ConfidentialKeys.signerMessage(new Uint8Array(0));
+// has no seed, so this is always ConfidentialKeys.signerMessage().
+const MESSAGE = ConfidentialKeys.signerMessage();
 const ARBITRARY_MESSAGE = new Uint8Array([1, 2, 3]);
 
 /** A well-formed (64-byte) detached Ed25519 signature, distinguishable by its fill value. */

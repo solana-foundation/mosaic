@@ -1,4 +1,4 @@
-import type { Address, Rpc, TransactionSigner } from '@solana/kit';
+import { type Address, type Rpc, type TransactionSigner, createNoopSigner } from '@solana/kit';
 import { TOKEN_2022_PROGRAM_ADDRESS } from '@solana-program/token-2022';
 
 /**
@@ -69,14 +69,15 @@ export function createMockRpc(): Rpc<any> {
 }
 
 /**
- * Creates a mock transaction signer for testing
+ * Creates a mock transaction signer for testing.
+ *
+ * A noop signer rather than a hand-rolled `{ address }` object: since token-2022
+ * 0.20 the generated instruction builders check signer slots at runtime with
+ * kit's `isTransactionSigner`, which rejects an object with no signing method.
  */
 export function createMockSigner(address?: string): TransactionSigner<string> {
     const mockAddress = address || 'HA3KcFsXNjRJsRZq1P1Y8qPAeSZnZsFyauCDEsSSGqTj'; // Valid SOL mint address
-    return {
-        address: mockAddress as Address,
-        sign: () => Promise.resolve(new Uint8Array(64)),
-    } as unknown as TransactionSigner<string>;
+    return createNoopSigner(mockAddress as Address);
 }
 
 /**

@@ -6,7 +6,6 @@ packages:
 # 14-day soak for newly published versions. A security fix younger than that
 # goes in minimumReleaseAgeExclude as an exact 'name@version' entry.
 minimumReleaseAge: 20160
-minimumReleaseAgeExclude: []
 # No dependency may run install/build scripts unless named here after review.
 onlyBuiltDependencies: []
 # Reviewed and kept unbuilt (pnpm 10 already skipped their scripts). Each install
