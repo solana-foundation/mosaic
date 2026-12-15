@@ -26,4 +26,4 @@ The CLI can now sign and send every transaction with `--keypair`, and `--raw-tx 
 - Without `--rpc-url`, commands now use the Solana CLI config's `json_rpc_url` before falling back to devnet. `--rpc-url` carried a devnet default that hid the config, so after `solana config set --url <mainnet or localhost>` every command still went to devnet while the keypair came from the config.
 - An invalid `--authority`/`--fee-payer` address is now reported by name, and raw mode with neither `--authority` nor a keypair says which flag to pass.
 
-All signer resolution now goes through one helper (`resolveSigner`/`resolveSigners` in `packages/cli/src/utils/solana.ts`). The CLI package also gains its first unit tests (`pnpm --filter @solana/mosaic-cli test`).
+All signer resolution now goes through one helper (`resolveSigner`/`resolveSigners` in `packages/cli/src/utils/solana.ts`). New CLI unit tests cover signer resolution, the global options, RPC URL resolution, the Default Account State summary and `--raw-tx` output (`pnpm --filter @solana/mosaic-cli test`).
