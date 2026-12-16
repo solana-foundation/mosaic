@@ -1,7 +1,11 @@
 import type { Rpc, SolanaRpcApi, Instruction } from '@solana/kit';
-import { address } from '@solana/kit';
+import { AccountRole, address } from '@solana/kit';
 import { createMockRpc, createMockSigner, seedMintDetails, seedTokenAccount } from '../../__tests__/test-utils.js';
-import { Token2022Instruction, identifyToken2022Instruction } from '@solana-program/token-2022';
+import {
+    Token2022Instruction,
+    findExtraAccountMetaListPda,
+    identifyToken2022Instruction,
+} from '@solana-program/token-2022';
 import {
     createBurnLockTransaction,
     createCancelBurnLockTransaction,
@@ -76,6 +80,38 @@ describe('mmf lock ops', () => {
             Token2022Instruction.ThawAccount,
             Token2022Instruction.TransferChecked,
             Token2022Instruction.FreezeAccount,
+        ]);
+    });
+
+    test('createBurnLockTransaction: appends the transfer hook accounts when the mint has an active hook', async () => {
+        const hookProgram = address('FpkgZNfydbXDX7mXAjZCHwKngPnkSJkJAkkSd7Ffmw3t');
+        seedMintDetails(rpc, {
+            address: MINT,
+            decimals: 6,
+            extensions: [{ extension: 'transferHook', state: { authority: pd.address, programId: hookProgram } }],
+        });
+        // A validation account declaring no extra accounts: Execute TLV entry with a zero count.
+        const [validation] = await findExtraAccountMetaListPda({ mint: MINT }, { programAddress: hookProgram });
+        const data = new Uint8Array(16);
+        data.set([105, 37, 101, 197, 75, 251, 102, 26], 0); // Execute discriminator
+        data[8] = 4;
+        (rpc as any).__registry.accountInfoRegistry.set(validation, {
+            owner: hookProgram,
+            base64: Buffer.from(data).toString('base64'),
+        });
+
+        const tx = await createBurnLockTransaction(rpc, {
+            mint: MINT,
+            holder: HOLDER,
+            decimalAmount: 1.5,
+            permanentDelegate: pd,
+            freezeAuthority: freezeAuth,
+            feePayer,
+        });
+        const transfer = tx.instructions[1];
+        expect(transfer.accounts?.slice(4)).toEqual([
+            { address: hookProgram, role: AccountRole.READONLY },
+            { address: validation, role: AccountRole.READONLY },
         ]);
     });
 

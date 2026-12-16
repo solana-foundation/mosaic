@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { setTimeout } from 'timers/promises';
+import { fileURLToPath } from 'url';
 import { commandExitCode, installCleanup, jestPassthroughArgs, spawnJest, waitForHealthy } from './local-cluster.js';
 
 // SOLANA_RPC_PORT moves the validator off its default 8899 (the WebSocket port is always RPC + 1).
@@ -15,6 +16,21 @@ const config = {
     // which is indistinguishable from the client-side `0n` placeholder (HOO-1684, HOO-1714).
     validatorArgs: [
         ...(process.env.SOLANA_VALIDATOR_ARGS || '-r --slots-per-epoch 32').split(' '),
+        // The SPL example transfer hook, for the hooked-transfer tests (HOO-1959). The binary is
+        // `spl_transfer_hook_example_no_default_features.so` copied unchanged from
+        // solana-program/token-2022 `clients/rust-legacy/tests/fixtures/` (commit 7644591, #56;
+        // sha256 b82d95a35b0460721c253c39874d3d4932bcb5c75bbb975966025586bab4ced2). It is
+        // `spl-transfer-hook-example` from solana-program/transfer-hook built without the default
+        // `forbid-additional-mints` feature, so it accepts any mint. The address must match
+        // TRANSFER_HOOK_EXAMPLE_PROGRAM_ID in `__tests__/integration/transfer-hook-fixture.ts`.
+        '--bpf-program',
+        'FpkgZNfydbXDX7mXAjZCHwKngPnkSJkJAkkSd7Ffmw3t',
+        fileURLToPath(
+            new URL(
+                '../__tests__/integration/fixtures/spl_transfer_hook_example_no_default_features.so',
+                import.meta.url,
+            ),
+        ),
         ...(rpcPort ? ['--rpc-port', String(port)] : []),
     ],
     rpcUrl: `http://127.0.0.1:${port}`,
