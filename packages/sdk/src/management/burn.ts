@@ -5,7 +5,13 @@ import {
     getPermissionedBurnCheckedInstruction,
     TOKEN_2022_PROGRAM_ADDRESS,
 } from '@solana-program/token-2022';
-import { resolveTokenAccount, decimalAmountToRaw, getMintDetails } from '../transaction-util.js';
+import {
+    resolveTokenAccount,
+    confidentialMintBurnConversionError,
+    decimalAmountToRaw,
+    getMintDetails,
+    mintHasConfidentialMintBurnExtension,
+} from '../transaction-util.js';
 import { getPermissionedBurnAuthority } from './permissioned-burn.js';
 import { addressOf, resolveSigners } from '../signers.js';
 import { buildFullTransaction } from '../build-transaction.js';
@@ -36,8 +42,16 @@ export const createBurnTransaction = async (
 ): Promise<FullTransaction> => {
     const ownerAddress = addressOf(owner);
 
-    // Get mint info to determine decimals
-    const { decimals } = await getMintDetails(rpc, mint);
+    // Get mint info to determine decimals (and detect ConfidentialMintBurn below,
+    // from the same fetch — no second mint read).
+    const { decimals, extensions } = await getMintDetails(rpc, mint);
+
+    // A ConfidentialMintBurn mint keeps its supply encrypted, so Token-2022 rejects
+    // plaintext Burn (IllegalMintBurnConversion). Fail fast with an actionable
+    // message rather than building a transaction the chain would reject.
+    if (await mintHasConfidentialMintBurnExtension(rpc, mint, extensions)) {
+        throw confidentialMintBurnConversionError(mint, 'plaintext burning', 'createConfidentialBurnInstructionPlan');
+    }
 
     // Convert decimal amount to raw amount
     const rawAmount = decimalAmountToRaw(decimalAmount, decimals);
