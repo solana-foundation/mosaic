@@ -27,18 +27,24 @@ import { getRpcUrl } from '@/lib/solana/rpc';
 
 interface TransferModalContentProps {
     mintAddress: string;
+    /** Decimals of the mint, used for the amount step and the precision check */
+    decimals?: number;
     tokenSymbol?: string;
     transactionSendingSigner: TransactionModifyingSigner<string>;
 }
 
+/** One base unit of the mint, built as a string because toFixed() throws above 100 digits */
+const getBaseUnitStep = (decimals: number): string => (decimals === 0 ? '1' : `0.${'0'.repeat(decimals - 1)}1`);
+
 export function TransferModalContent({
     mintAddress,
+    decimals,
     tokenSymbol,
     transactionSendingSigner,
 }: TransferModalContentProps) {
     const { walletAddress } = useWalletConnection();
     const { cluster } = useConnector();
-    const { validateSolanaAddress, validateAmount } = useInputValidation();
+    const { validateSolanaAddress, validateDecimal } = useInputValidation();
     const {
         isLoading,
         error,
@@ -66,7 +72,7 @@ export function TransferModalContent({
             return;
         }
 
-        if (!validateAmount(amount)) {
+        if (!validateDecimal(amount, decimals)) {
             setError(MODAL_ERRORS.INVALID_AMOUNT);
             return;
         }
@@ -123,7 +129,7 @@ export function TransferModalContent({
         if (!recipient.trim()) return MODAL_BUTTONS.ENTER_RECIPIENT;
         if (recipient.trim() && !validateSolanaAddress(recipient)) return MODAL_BUTTONS.INVALID_ADDRESS;
         if (!amount.trim()) return MODAL_BUTTONS.ENTER_AMOUNT;
-        if (amount.trim() && !validateAmount(amount)) return MODAL_BUTTONS.INVALID_AMOUNT;
+        if (amount.trim() && !validateDecimal(amount, decimals)) return MODAL_BUTTONS.INVALID_AMOUNT;
         return undefined;
     };
 
@@ -163,6 +169,7 @@ export function TransferModalContent({
                 helpText={MODAL_HELP_TEXT.TRANSFER_AMOUNT(tokenSymbol)}
                 required
                 disabled={isLoading}
+                step={decimals === undefined ? undefined : getBaseUnitStep(decimals)}
             />
 
             <div>
@@ -203,7 +210,7 @@ export function TransferModalContent({
                     !recipient.trim() ||
                     !amount.trim() ||
                     !validateSolanaAddress(recipient) ||
-                    !validateAmount(amount)
+                    !validateDecimal(amount, decimals)
                 }
                 disabledLabel={getDisabledLabel()}
             />

@@ -593,6 +593,7 @@ function ManageTokenConnected({ address }: { address: string }) {
                                                 </AlertDialogTrigger>
                                                 <TransferModalContent
                                                     mintAddress={address}
+                                                    decimals={token?.decimals}
                                                     tokenSymbol={token?.symbol}
                                                     transactionSendingSigner={transactionSendingSigner}
                                                 />

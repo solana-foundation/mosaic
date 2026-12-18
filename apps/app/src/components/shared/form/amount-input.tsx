@@ -80,16 +80,12 @@ export function AmountInput({
         const stepStr = step.toString();
         const decimalPlaces = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
 
-        // Use toFixed for small numbers, but avoid trailing zeros for whole numbers
-        if (num === 0) return '0';
-        if (Number.isInteger(num)) return num.toString();
+        // Round to the step's precision (toFixed allows at most 100 digits); parseFloat drops trailing zeros
+        const fixed = num.toFixed(Math.min(decimalPlaces, 100));
+        const result = parseFloat(fixed).toString();
 
-        // For very small numbers, use exponential notation
-        if (Math.abs(num) < 0.000001) {
-            return num.toExponential();
-        }
-
-        return parseFloat(num.toFixed(Math.max(decimalPlaces, 9))).toString();
+        // JS stringifies very small numbers as "1e-8", so use the plain decimal form instead
+        return result.includes('e-') ? fixed : result;
     };
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
