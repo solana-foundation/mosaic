@@ -52,6 +52,8 @@ export const MODAL_BUTTONS = {
     ENTER_DESTINATION: 'Enter Destination',
     INVALID_AMOUNT: 'Invalid Amount',
     INVALID_ADDRESS: 'Invalid Address',
+    LOADING_BALANCE: 'Loading Balance...',
+    NO_TOKEN_BALANCE: 'No Token Balance Found',
 } as const;
 
 export const MODAL_WARNINGS = {

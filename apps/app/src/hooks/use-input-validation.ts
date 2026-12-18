@@ -24,7 +24,8 @@ export function useInputValidation() {
 
         if (decimals !== undefined) {
             const parts = value.split('.');
-            if (parts.length > 1 && parts[1].length > decimals) {
+            // Extra zeros don't change the amount, so only a non-zero digit past the limit is invalid
+            if (parts.length > 1 && /[1-9]/.test(parts[1].slice(decimals))) {
                 return false;
             }
         }
