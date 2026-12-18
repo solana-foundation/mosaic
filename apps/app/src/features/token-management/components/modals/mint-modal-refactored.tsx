@@ -14,7 +14,6 @@ import { AmountInput } from '@/components/shared/form/amount-input';
 import { useTransactionModal } from '@/features/token-management/hooks/use-transaction-modal';
 import { useAuthority } from '@/features/token-management/hooks/use-authority';
 import { useInputValidation } from '@/hooks/use-input-validation';
-import { useTokenBalance } from '@/hooks/use-token-balance';
 import {
     MODAL_ERRORS,
     MODAL_BUTTONS,
@@ -43,7 +42,6 @@ export function MintModalContent({
     const { cluster } = useConnector();
     const { validateSolanaAddress, validateAmount } = useInputValidation();
     const { hasMintAuthority, walletAddress } = useAuthority({ mintAuthority });
-    const { refetch: refetchBalance } = useTokenBalance(mintAddress);
     const {
         isLoading,
         error,
@@ -94,7 +92,6 @@ export function MintModalContent({
                 setSuccess(true);
                 setTransactionSignature(result.transactionSignature || '');
                 onSuccess?.();
-                refetchBalance(); // Transfer relies on this balance, so refresh it after minting
             } else {
                 setError(result.error || 'Minting failed');
             }

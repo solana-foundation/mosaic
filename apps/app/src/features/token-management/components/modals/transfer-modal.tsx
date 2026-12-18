@@ -13,7 +13,6 @@ import { SolanaAddressInput } from '@/components/shared/form/solana-address-inpu
 import { AmountInput } from '@/components/shared/form/amount-input';
 import { useTransactionModal, useWalletConnection } from '@/features/token-management/hooks/use-transaction-modal';
 import { useInputValidation } from '@/hooks/use-input-validation';
-import { useTokenBalance } from '@/hooks/use-token-balance';
 import {
     MODAL_ERRORS,
     MODAL_BUTTONS,
@@ -28,23 +27,24 @@ import { getRpcUrl } from '@/lib/solana/rpc';
 
 interface TransferModalContentProps {
     mintAddress: string;
+    /** Decimals of the mint, used for the amount step and the precision check */
+    decimals?: number;
     tokenSymbol?: string;
     transactionSendingSigner: TransactionModifyingSigner<string>;
 }
 
+/** One base unit of the mint, built as a string because toFixed() throws above 100 digits */
+const getBaseUnitStep = (decimals: number): string => (decimals === 0 ? '1' : `0.${'0'.repeat(decimals - 1)}1`);
+
 export function TransferModalContent({
     mintAddress,
+    decimals,
     tokenSymbol,
     transactionSendingSigner,
 }: TransferModalContentProps) {
     const { walletAddress } = useWalletConnection();
     const { cluster } = useConnector();
     const { validateSolanaAddress, validateDecimal } = useInputValidation();
-    const { balance, hasTokenAccount, isLoading: isBalanceLoading } = useTokenBalance(mintAddress);
-
-    const decimals = hasTokenAccount ? balance?.decimals : undefined;
-    const step = decimals === undefined ? undefined : (1 / 10 ** decimals).toFixed(decimals);
-
     const {
         isLoading,
         error,
@@ -128,9 +128,6 @@ export function TransferModalContent({
         if (!walletAddress) return MODAL_BUTTONS.CONNECT_WALLET;
         if (!recipient.trim()) return MODAL_BUTTONS.ENTER_RECIPIENT;
         if (recipient.trim() && !validateSolanaAddress(recipient)) return MODAL_BUTTONS.INVALID_ADDRESS;
-        if (decimals === undefined) {
-            return isBalanceLoading ? MODAL_BUTTONS.LOADING_BALANCE : MODAL_BUTTONS.NO_TOKEN_BALANCE;
-        }
         if (!amount.trim()) return MODAL_BUTTONS.ENTER_AMOUNT;
         if (amount.trim() && !validateDecimal(amount, decimals)) return MODAL_BUTTONS.INVALID_AMOUNT;
         return undefined;
@@ -171,8 +168,8 @@ export function TransferModalContent({
                 placeholder="Enter amount to send..."
                 helpText={MODAL_HELP_TEXT.TRANSFER_AMOUNT(tokenSymbol)}
                 required
-                disabled={isLoading || decimals === undefined}
-                step={step}
+                disabled={isLoading}
+                step={decimals === undefined ? undefined : getBaseUnitStep(decimals)}
             />
 
             <div>
@@ -213,7 +210,6 @@ export function TransferModalContent({
                     !recipient.trim() ||
                     !amount.trim() ||
                     !validateSolanaAddress(recipient) ||
-                    decimals === undefined ||
                     !validateDecimal(amount, decimals)
                 }
                 disabledLabel={getDisabledLabel()}

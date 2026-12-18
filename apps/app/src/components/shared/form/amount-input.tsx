@@ -80,8 +80,8 @@ export function AmountInput({
         const stepStr = step.toString();
         const decimalPlaces = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
 
-        // Round to the step's precision; parseFloat drops trailing zeros
-        const fixed = num.toFixed(decimalPlaces);
+        // Round to the step's precision (toFixed allows at most 100 digits); parseFloat drops trailing zeros
+        const fixed = num.toFixed(Math.min(decimalPlaces, 100));
         const result = parseFloat(fixed).toString();
 
         // JS stringifies very small numbers as "1e-8", so use the plain decimal form instead
