@@ -218,7 +218,7 @@ export const getAllListConfigs = async (input: { rpc: Rpc<SolanaRpcApi> }): Prom
         .send();
 
     const list = accounts.map(account => {
-        const data = Uint8Array.from(account.account.data[0]);
+        const data = new Uint8Array(Buffer.from(account.account.data[0], 'base64'));
         const listConfig = getListConfigDecoder().decode(data);
         return {
             listConfig: account.pubkey,
