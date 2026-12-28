@@ -4,6 +4,7 @@ import {
     createSolanaRpc,
     generateKeyPairSigner,
     getBase64Encoder,
+    MAX_SUPPORTED_TRANSACTION_VERSION,
 } from '@solana/kit';
 import { RPC_URL } from './env.js';
 import { airdropAndWait } from './polling.js';
@@ -54,7 +55,7 @@ export async function fetchOnChainTransaction(client: Client, signature: Signatu
         .getTransaction(signature, {
             commitment: 'confirmed',
             encoding: 'base64',
-            maxSupportedTransactionVersion: 1,
+            maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
         })
         .send();
     if (!tx) {
@@ -95,7 +96,7 @@ export async function fetchConfirmedTransactionSnapshot(
         .getTransaction(signature, {
             commitment: 'confirmed',
             encoding: 'base64',
-            maxSupportedTransactionVersion: 1,
+            maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
         })
         .send();
     if (!tx) {

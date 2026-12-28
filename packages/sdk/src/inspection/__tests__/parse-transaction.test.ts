@@ -351,6 +351,9 @@ describe('parseTokenTransaction (v1 messages)', () => {
 
         expect(result.version).toBe(1);
         expect(result.feePayer).toBe(FEE_PAYER);
+        // Built unsigned (the authority is a bare address, so only the fee payer
+        // signs); v1 can only carry Ed25519 signatures, so the scheme is known anyway.
+        expect(result.signers).toEqual([{ address: FEE_PAYER, scheme: 'ed25519', signed: false }]);
         expect(result.instructions.map(i => i.category)).toEqual(['supply', 'transfer']);
         const [mintTo, transfer] = result.instructions;
         if (mintTo.programLabel !== 'token-2022' || transfer.programLabel !== 'token-2022') {
@@ -365,6 +368,7 @@ describe('parseTokenTransaction (v1 messages)', () => {
         const v1 = parseTokenTransaction(buildBytes(instructions(), 1));
 
         expect(v1.feePayer).toBe(v0.feePayer);
+        expect(v1.signers).toEqual(v0.signers);
         expect(v1.summary).toEqual(v0.summary);
         expect(v1.instructions).toEqual(v0.instructions);
     });
