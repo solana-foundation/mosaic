@@ -13,6 +13,7 @@ import {
 import { ArcadeTokenCreationResult, ArcadeTokenOptions } from '@/types/token';
 import { createArcadeTokenInitTransaction } from '@solana/mosaic-sdk';
 import { getRpcUrl, getWsUrl, getCommitment } from '@/lib/solana/rpc';
+import { prepareForSigning } from '@/lib/solana/prepare-transaction';
 import { assertValidAddressFields, toAuthorityAddress } from './validate-authorities';
 
 /**
@@ -133,7 +134,7 @@ export const createArcadeToken = async (
         );
 
         // Sign the transaction with the modifying signer
-        const signedTransaction = await signTransactionMessageWithSigners(transaction);
+        const signedTransaction = await signTransactionMessageWithSigners(prepareForSigning(transaction));
 
         // Assert blockhash lifetime and send
         assertIsTransactionWithBlockhashLifetime(signedTransaction);

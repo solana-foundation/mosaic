@@ -15,6 +15,11 @@
 #   sessions=  extra wallet sessions besides A: b (wallet B), nosign (A without signMessage)
 #   funded     the flow spends devnet SOL, so pre-flight checks and refills wallet A
 #
+#   MOSAIC_E2E_WALLET=pq        session a is the PQ test wallet instead of wallet A: the pq role's
+#                               ML-DSA-44 key (keypairs.mjs), whose account is its typed-signer PDA
+#                               and which signs only transaction v2. Edgenet only (the app's Devnet
+#                               env RPC and SOLANA_RPC_URL pointed at https://edgenet.solana.com);
+#                               single-session flows only. Flows read the role from WALLET_ROLE.
 #   BASE_URL                    app under test (default http://localhost:3000)
 #   MOSAIC_TEST_KEYPAIR_A       wallet A keypair (default $MOSAIC_TEST_KEYPAIR, else ~/.config/solana/mosaic-e2e-a.json)
 #   MOSAIC_TEST_KEYPAIR_B       wallet B keypair (default ~/.config/solana/mosaic-e2e-b.json); required
@@ -132,6 +137,18 @@ for flow in "${FLOWS[@]}"; do
     done
 done
 has_session() { [[ " ${SESSIONS[*]} " == *" $1 "* ]]; }
+# The key behind session a: wallet A, or the PQ test wallet (MOSAIC_E2E_WALLET=pq).
+case "${MOSAIC_E2E_WALLET:-a}" in
+    a) WALLET_ROLE=a ;;
+    pq)
+        WALLET_ROLE=pq
+        for role in "${SESSIONS[@]}"; do
+            [[ "$role" == a ]] || fail "MOSAIC_E2E_WALLET=pq runs single-session flows only, and a flow asks for session $role"
+        done
+        ;;
+    *) fail "MOSAIC_E2E_WALLET must be a or pq, got '$MOSAIC_E2E_WALLET'" ;;
+esac
+export WALLET_ROLE
 # For assert_no_page_errors, which checks every session's page.
 export E2E_ROLES="${SESSIONS[*]}"
 
@@ -225,26 +242,33 @@ secure_origin_re='^(https://|http://(localhost|[^/]*\.localhost|127\.[0-9.]+|\[:
 curl -sf -o /dev/null "$BASE_URL/" || fail "no app at $BASE_URL; start it with: pnpm build && pnpm start (or pnpm dev)"
 
 # Keypairs resolve through keypairs.mjs, the same way the wallet bundles do.
-A_ADDRESS="$(CHAIN address --role a)" || fail "no wallet A keypair (see keypairs.mjs)"
-[[ "$A_ADDRESS" =~ $ADDRESS_RE ]] || fail "wallet A's address is not an address: '$A_ADDRESS'"
+A_ADDRESS="$(CHAIN address --role "$WALLET_ROLE")" || fail "no $WALLET_ROLE key for session a (see keypairs.mjs)"
+[[ "$A_ADDRESS" =~ $ADDRESS_RE ]] || fail "session a's address is not an address: '$A_ADDRESS'"
 export TEST_WALLET_SHORT="${A_ADDRESS:0:4}...${A_ADDRESS: -4}"
-echo "wallet A $A_ADDRESS"
+if [[ "$WALLET_ROLE" == pq ]]; then
+    echo "PQ wallet $A_ADDRESS (ML-DSA-44 typed-signer PDA, tx v2 only)"
+else
+    echo "wallet A $A_ADDRESS"
+fi
 # Wallet B is required only by flows that open its session; otherwise it is
-# wallet A's alt account (switchAccount()) when its keypair exists.
-if has_session b; then
+# wallet A's alt account (switchAccount()) when its keypair exists. The PQ
+# wallet has no alt account.
+if [[ "$WALLET_ROLE" == pq ]]; then
+    B_ADDRESS=""
+elif has_session b; then
     B_ADDRESS="$(CHAIN address --role b)" || fail "the flows need wallet B (sessions=b), and its keypair cannot be read"
 else
     B_ADDRESS="$(CHAIN address --role b 2>/dev/null)" || B_ADDRESS=""
 fi
 if [[ -n "$B_ADDRESS" ]]; then
     echo "wallet B $B_ADDRESS"
-else
+elif [[ "$WALLET_ROLE" != pq ]]; then
     echo "no wallet B keypair: wallet A is built without an alt account, so switchAccount() is unavailable"
 fi
 
 # Only a funded run reads balances, so the others need no devnet at all.
 if ((FUNDED)); then
-    A_SOL="$(balance_of a)"
+    A_SOL="$(balance_of "$WALLET_ROLE")"
     echo "wallet A holds $A_SOL SOL"
     if lt "$A_SOL" "$MIN_SOL_A"; then
         # Refill A from the master wallet when there is one, rather than asking for the faucet.
@@ -255,7 +279,7 @@ if ((FUNDED)); then
             if ! lt "$MASTER_SOL" "$(awk -v t="$TOP_UP_A" 'BEGIN { print t + 0.01 }')"; then
                 echo "topping up wallet A with $TOP_UP_A SOL from the master wallet"
                 CHAIN fund --role master --to "$A_ADDRESS" --sol "$TOP_UP_A" >/dev/null
-                A_SOL="$(balance_of a)"
+                A_SOL="$(balance_of "$WALLET_ROLE")"
             fi
         fi
     fi
@@ -281,7 +305,13 @@ ALT=""
 build() { node "$HERE/build-test-wallet.mjs" "$@"; }
 for role in "${SESSIONS[@]}"; do
     case "$role" in
-        a) build --role a $ALT --out "runs/$RUN_ID/test-wallet-a.js" ;;
+        a)
+            if [[ "$WALLET_ROLE" == pq ]]; then
+                build --pq-role pq --out "runs/$RUN_ID/test-wallet-a.js"
+            else
+                build --role a $ALT --out "runs/$RUN_ID/test-wallet-a.js"
+            fi
+            ;;
         b) build --role b --out "runs/$RUN_ID/test-wallet-b.js" ;;
         nosign) build --role a --no-sign-message --out "runs/$RUN_ID/test-wallet-a-nosign.js" ;;
         *) fail "unknown session role '$role' in a flow's '# e2e: sessions=' line" ;;

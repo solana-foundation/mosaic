@@ -1,0 +1,8 @@
+# Post-quantum: run with MOSAIC_E2E_WALLET=pq against edgenet, so session a is
+# the PQ test wallet (ML-DSA-44, tx v2 only). Creates a stablecoin whose fee
+# payer and every authority is the wallet's typed-signer PDA, mints to it from
+# /manage, then pauses and unpauses. Also runs with wallet A (v0) as a control.
+connect
+create-stablecoin
+manage
+pause-resume

@@ -8,6 +8,11 @@
 //   --alt-role b         second keypair, reachable with window.__mosaicTestWallet.switchAccount()
 //   --alt <path>         the same, from a file
 //   --no-sign-message    leave out solana:signMessage, like a wallet that cannot sign messages
+//   --pq-role pq         PQ mode: sign with that role's ML-DSA-44 seed (keypairs.mjs) instead
+//                        of an Ed25519 keypair. The account is the seed's typed-signer PDA,
+//                        the wallet signs only transaction v2 and has no signMessage. Not
+//                        with --keypair, --alt or --alt-role.
+//   --pq <path>          the same, from an ML-DSA-44 seed file
 //   --out <path>         output file, relative to apps/app/.agent-browser/
 //                        (default: test-wallet.js); a path outside it is refused
 //
@@ -21,7 +26,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { getBase58Decoder } from '@solana/kit';
-import { keypairPath, readKeypairFile } from './keypairs.mjs';
+import { keypairPath, pqIdentity, readKeypairFile, readPqKeyFile } from './keypairs.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '../..');
@@ -38,6 +43,8 @@ const { values: args } = parseArgs({
         'alt-role': { type: 'string' },
         alt: { type: 'string' },
         'no-sign-message': { type: 'boolean', default: false },
+        'pq-role': { type: 'string' },
+        pq: { type: 'string' },
         out: { type: 'string', default: 'test-wallet.js' },
     },
 });
@@ -67,11 +74,33 @@ function readKeypair(path) {
     }
 }
 
-const secretKey = readKeypair(pathFor(args.keypair, args.role));
-const altPath = args.alt ?? (args['alt-role'] ? pathFor(undefined, args['alt-role']) : null);
-const altSecretKey = altPath ? readKeypair(altPath) : null;
-// A Solana CLI keypair file is the 32-byte seed followed by the 32-byte public key.
-const walletAddress = getBase58Decoder().decode(new Uint8Array(secretKey.slice(32)));
+const pqPath = args.pq ?? (args['pq-role'] ? pathFor(undefined, args['pq-role']) : null);
+if (pqPath && (args.keypair || args.alt || args['alt-role'])) {
+    die('a PQ wallet (--pq/--pq-role) holds one ML-DSA-44 key: drop --keypair, --alt and --alt-role');
+}
+
+let secretKey = null;
+let altSecretKey = null;
+let pq = null;
+let walletAddress;
+if (pqPath) {
+    let seed;
+    try {
+        seed = readPqKeyFile(pqPath);
+    } catch (error) {
+        die(error.message);
+    }
+    // Derived here because the wallet registers synchronously and the PDA needs WebCrypto's async SHA-256.
+    const { address, bump } = await pqIdentity(seed);
+    pq = { seed, address, bump };
+    walletAddress = address;
+} else {
+    secretKey = readKeypair(pathFor(args.keypair, args.role));
+    const altPath = args.alt ?? (args['alt-role'] ? pathFor(undefined, args['alt-role']) : null);
+    altSecretKey = altPath ? readKeypair(altPath) : null;
+    // A Solana CLI keypair file is the 32-byte seed followed by the 32-byte public key.
+    walletAddress = getBase58Decoder().decode(new Uint8Array(secretKey.slice(32)));
+}
 
 mkdirSync(dirname(outfile), { recursive: true });
 
@@ -87,7 +116,8 @@ await build({
     define: {
         __MOSAIC_TEST_SECRET_KEY__: JSON.stringify(secretKey),
         __MOSAIC_TEST_ALT_SECRET_KEY__: JSON.stringify(altSecretKey),
-        __MOSAIC_TEST_SIGN_MESSAGE__: JSON.stringify(!args['no-sign-message']),
+        __MOSAIC_TEST_SIGN_MESSAGE__: JSON.stringify(!pq && !args['no-sign-message']),
+        __MOSAIC_TEST_PQ__: JSON.stringify(pq),
     },
     legalComments: 'none',
     logLevel: 'warning',
@@ -95,5 +125,9 @@ await build({
 // Owner-only: the bundle embeds secret keys.
 chmodSync(outfile, 0o600);
 
-const modes = [altSecretKey && 'alt account', args['no-sign-message'] && 'no signMessage'].filter(Boolean);
+const modes = [
+    pq && 'ML-DSA-44, tx v2 only',
+    altSecretKey && 'alt account',
+    !pq && args['no-sign-message'] && 'no signMessage',
+].filter(Boolean);
 console.log(`build-test-wallet: wrote ${outfile} for ${walletAddress}${modes.length ? ` (${modes.join(', ')})` : ''}`);

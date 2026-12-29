@@ -6,7 +6,7 @@
 // Run from apps/app: `node e2e/agent-browser/selftest.mjs` (also `pnpm test`).
 /* global process */
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
     cpSync,
     existsSync,
@@ -26,17 +26,23 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { runInThisContext } from 'node:vm';
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import {
     address,
     blockhash,
     compileTransaction,
     createTransactionMessage,
+    getAddressEncoder,
     getBase58Decoder,
+    getTransactionDecoder,
     getTransactionEncoder,
+    ML_DSA_44_SIGNATURE_SCHEME,
     pipe,
+    setTransactionMessageConfig,
     setTransactionMessageFeePayer,
     setTransactionMessageLifetimeUsingBlockhash,
 } from '@solana/kit';
+import { pqIdentity } from './keypairs.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = resolve(HERE, '../..');
@@ -44,10 +50,13 @@ const TMP = mkdtempSync(join(tmpdir(), 'mosaic-e2e-selftest-'));
 // Bundles this test builds, one per suite: tests run after every suite has been collected.
 const BUNDLE = 'selftest-wallet.js';
 const KEYS_BUNDLE = 'selftest-keys.js';
+const PQ_BUNDLE = 'selftest-pq-wallet.js';
 
 after(() => {
     rmSync(TMP, { recursive: true, force: true });
-    for (const name of [BUNDLE, KEYS_BUNDLE]) rmSync(join(APP_ROOT, '.agent-browser', name), { force: true });
+    for (const name of [BUNDLE, KEYS_BUNDLE, PQ_BUNDLE]) {
+        rmSync(join(APP_ROOT, '.agent-browser', name), { force: true });
+    }
 });
 
 /** Writes a fresh Solana CLI keypair file (seed followed by public key) and returns its path and address. */
@@ -62,6 +71,16 @@ function newKeypair(name) {
 
 const KEY_A = newKeypair('a');
 const KEY_B = newKeypair('b');
+
+/** Writes a fresh ML-DSA-44 seed file and returns its path with the PDA, bump and public key it controls. */
+async function newPqKey(name) {
+    const seed = [...randomBytes(32)];
+    const path = join(TMP, `${name}.json`);
+    writeFileSync(path, JSON.stringify({ scheme: 'ml-dsa-44', seed }));
+    return { path, ...(await pqIdentity(seed)) };
+}
+
+const KEY_PQ = await newPqKey('pq');
 
 /**
  * The environment child processes get: no keypair or RPC variables from the
@@ -126,6 +145,31 @@ describe('keypairs', () => {
         assert.equal(buildWallet(['--role', 'b'], { MOSAIC_TEST_KEYPAIR_B: KEY_A.path }, KEYS_BUNDLE), KEY_A.address);
     });
 
+    test('the PQ bundle and chain.mjs resolve the pq role to the same typed-signer PDA', () => {
+        const env = { MOSAIC_TEST_KEYPAIR_PQ: KEY_PQ.path };
+        assert.equal(buildWallet(['--pq-role', 'pq'], env, KEYS_BUNDLE), KEY_PQ.address);
+        const chain = runNode(join(HERE, 'chain.mjs'), ['address', '--role', 'pq'], env);
+        assert.equal(chain.status, 0, chain.stderr);
+        assert.equal(chain.stdout, KEY_PQ.address);
+        const fund = runNode(
+            join(HERE, 'chain.mjs'),
+            ['fund', '--role', 'pq', '--to', KEY_A.address, '--sol', '1'],
+            env,
+        );
+        assert.equal(fund.status, 1);
+        assert.match(fund.stderr, /holds an ML-DSA-44 key/);
+    });
+
+    test('a PQ bundle refuses a second key and a file that is not an ML-DSA-44 seed', () => {
+        const build = args => runNode(join(HERE, 'build-test-wallet.mjs'), [...args, '--out', KEYS_BUNDLE]);
+        const alt = build(['--pq', KEY_PQ.path, '--alt', KEY_B.path]);
+        assert.equal(alt.status, 1);
+        assert.match(alt.stderr, /holds one ML-DSA-44 key/);
+        const notPq = build(['--pq', KEY_A.path]);
+        assert.equal(notPq.status, 1);
+        assert.match(notPq.stderr, /is not an ML-DSA-44 seed file/);
+    });
+
     test('a bundle cannot be written outside .agent-browser/', () => {
         const { status, stderr } = runNode(join(HERE, 'build-test-wallet.mjs'), ['--out', '../selftest-escape.js'], {
             MOSAIC_TEST_KEYPAIR_A: KEY_A.path,
@@ -177,6 +221,9 @@ describe('devnet guard', () => {
             'https://localhost.example.com': false,
             'https://api.mainnet-beta.solana.com': false,
             'https://mydevnet.example.com': false,
+            'https://edgenet.solana.com': true,
+            'https://edgenet.solana.com.example.com': false,
+            'https://myedgenet.solana.com': false,
             'not a url': false,
         };
         for (const [url, expected] of Object.entries(cases)) assert.equal(isDevnetRpcUrl(url), expected, url);
@@ -201,12 +248,12 @@ describe('devnet guard', () => {
  * into a page, and returns the registered wallet and its control surface.
  * Each call evaluates the bundle again, so every wallet starts fresh.
  */
-function loadWallet() {
+function loadWallet(bundle = BUNDLE) {
     let wallet;
     globalThis.isSecureContext = true;
     globalThis.window = new EventTarget();
     window.addEventListener('wallet-standard:register-wallet', event => event.detail({ register: w => (wallet = w) }));
-    runInThisContext(readFileSync(join(APP_ROOT, '.agent-browser', BUNDLE), 'utf8'), { filename: BUNDLE });
+    runInThisContext(readFileSync(join(APP_ROOT, '.agent-browser', bundle), 'utf8'), { filename: bundle });
     assert.ok(wallet, 'the bundle registered no wallet');
     return { wallet, control: window.__mosaicTestWallet };
 }
@@ -225,8 +272,23 @@ function wireTransaction(feePayer) {
     return new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
 }
 
-async function connected() {
-    const w = loadWallet();
+/** The same as a version-2 transaction (SIMD-0759): its empty slots are 65 zero bytes. */
+function wireTransactionV2(feePayer) {
+    const message = pipe(
+        createTransactionMessage({ version: 2 }),
+        m => setTransactionMessageFeePayer(address(feePayer), m),
+        m =>
+            setTransactionMessageLifetimeUsingBlockhash(
+                { blockhash: blockhash('1'.repeat(32)), lastValidBlockHeight: 0n },
+                m,
+            ),
+        m => setTransactionMessageConfig({ computeUnitLimit: 1_000, loadedAccountsDataSizeLimit: 1_024 }, m),
+    );
+    return new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
+}
+
+async function connected(bundle = BUNDLE) {
+    const w = loadWallet(bundle);
     const { accounts } = await w.wallet.features['standard:connect'].connect();
     return { ...w, account: accounts[0] };
 }
@@ -345,6 +407,52 @@ describe('test wallet', () => {
             w.control.log.map(r => `${r.n}:${r.outcome}`),
             ['1:signed', '2:signed', '3:rejected', '4:signed'],
         );
+    });
+});
+
+describe('test wallet, PQ mode', () => {
+    buildWallet(['--pq', KEY_PQ.path], {}, PQ_BUNDLE);
+    const signV2 = (w, account, transaction = wireTransactionV2(account.address)) =>
+        w.wallet.features['solana:signTransaction'].signTransaction({ account, chain: 'solana:devnet', transaction });
+
+    test('its account is the typed-signer PDA, it advertises only v2 and cannot sign messages', async () => {
+        const w = await connected(PQ_BUNDLE);
+        assert.equal(w.account.address, KEY_PQ.address);
+        assert.deepEqual([...w.account.publicKey], [...getAddressEncoder().encode(address(KEY_PQ.address))]);
+        assert.deepEqual([...w.account.features], ['solana:signTransaction']);
+        assert.deepEqual([...w.wallet.features['solana:signTransaction'].supportedTransactionVersions], [2]);
+        assert.ok(!('solana:signMessage' in w.wallet.features));
+        assert.equal(w.control.address, KEY_PQ.address);
+    });
+
+    test('it fills its v2 slot with an ML-DSA-44 typed signature over the message, in the PDA context', async () => {
+        const w = await connected(PQ_BUNDLE);
+        const [{ signedTransaction }] = await signV2(w, w.account);
+        const signed = getTransactionDecoder().decode(signedTransaction);
+        const typed = signed.signatures[KEY_PQ.address];
+        assert.equal(typed.length, 3734);
+        assert.equal(typed[0], ML_DSA_44_SIGNATURE_SCHEME);
+        assert.equal(typed[1], KEY_PQ.bump);
+        assert.deepEqual([...typed.subarray(2, 2 + 1312)], [...KEY_PQ.publicKey]);
+        const context = new Uint8Array(getAddressEncoder().encode(address(KEY_PQ.address)));
+        const signature = typed.subarray(2 + 1312);
+        assert.ok(ml_dsa44.verify(signature, signed.messageBytes, KEY_PQ.publicKey, { context }));
+        // Signed under another context, it does not verify: the PDA is part of what is signed.
+        assert.ok(!ml_dsa44.verify(signature, signed.messageBytes, KEY_PQ.publicKey));
+        assert.deepEqual(w.control.log, [entry('signTransaction', 1, 'signed', KEY_PQ.address)]);
+    });
+
+    test('a version-0 transaction is refused, not signed with the wrong scheme', async () => {
+        const w = await connected(PQ_BUNDLE);
+        await assert.rejects(signV2(w, w.account, wireTransaction(w.account.address)), /signs only transaction v2/);
+        assert.deepEqual(w.control.log, [entry('signTransaction', 1, 'refused', KEY_PQ.address)]);
+        assert.match(w.control.lastError, /signs only transaction v2/);
+    });
+
+    test('a v2 transaction that does not list the PDA as a signer is refused', async () => {
+        const w = await connected(PQ_BUNDLE);
+        await assert.rejects(signV2(w, w.account, wireTransactionV2(KEY_A.address)), /does not list/);
+        assert.deepEqual(w.control.log, [entry('signTransaction', 1, 'refused', KEY_PQ.address)]);
     });
 });
 

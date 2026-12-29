@@ -10,6 +10,12 @@
 // because it holds throwaway devnet test keys and refuses any chain other than
 // `solana:devnet`.
 //
+// PQ mode (`build-test-wallet.mjs --pq-role pq`) holds an ML-DSA-44 seed
+// instead. Its account is the seed's SIMD-0759 typed-signer PDA, it signs only
+// transaction v2 (it advertises `[2]`, so the app builds v2 for it) and it has
+// no `solana:signMessage`. The app reaches edgenet, the only cluster with v2
+// today, through its Devnet env RPC, so the chain is still `solana:devnet`.
+//
 // The secret keys are never in this file: the build injects them through the
 // `__MOSAIC_TEST_*__` defines, and the bundle is written to the gitignored
 // `apps/app/.agent-browser/` directory.
@@ -20,26 +26,42 @@
 // sign request is counted, so a flow can assert that an invalid input never
 // reached the wallet.
 
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import {
     type Address,
     createKeyPairFromBytes,
+    createTypedSigner,
+    getAddressEncoder,
     getBase58Decoder,
     getTransactionDecoder,
     getTransactionEncoder,
+    ML_DSA_44_SIGNATURE_SCHEME,
     partiallySignTransaction,
+    partiallySignTransactionWithSigners,
     signBytes,
+    type Transaction,
 } from '@solana/kit';
 import { registerWallet, type Wallet, type WalletAccount } from '@wallet-standard/core';
 
-declare const __MOSAIC_TEST_SECRET_KEY__: number[];
+/** The Ed25519 keypair, or null in PQ mode. */
+declare const __MOSAIC_TEST_SECRET_KEY__: number[] | null;
+/**
+ * PQ mode: the ML-DSA-44 seed plus the typed-signer PDA and bump the build
+ * derived from it (registration is synchronous, and deriving the PDA needs
+ * WebCrypto's async SHA-256). Null for an Ed25519 wallet.
+ */
+declare const __MOSAIC_TEST_PQ__: { seed: number[]; address: string; bump: number } | null;
 /** Second keypair for `switchAccount()`, or null when the build was given none. */
 declare const __MOSAIC_TEST_ALT_SECRET_KEY__: number[] | null;
 /** False builds a wallet without `solana:signMessage`, like a wallet that cannot sign messages at all. */
 declare const __MOSAIC_TEST_SIGN_MESSAGE__: boolean;
 
 const WALLET_NAME = 'Mosaic Test Wallet';
+const PQ_LABEL = `${WALLET_NAME} (ML-DSA-44)`;
 const DEVNET = 'solana:devnet';
 const CHAINS = [DEVNET] as const;
+/** First byte of a transaction v2 message: the version flag 0x80 | 2. */
+const V2_VERSION_BYTE = 0x82;
 
 /** What Phantom says when asked to sign the derivation message (HOO-1423). */
 const PHANTOM_REFUSAL = 'You cannot sign solana transactions using sign message';
@@ -144,11 +166,14 @@ function userRejection(): Error {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 type KeyPair = Awaited<ReturnType<typeof createKeyPairFromBytes>>;
+type TypedSigner = Awaited<ReturnType<typeof createTypedSigner>>;
 
 interface Identity {
-    /** Imported on first use: WebCrypto is async, and registration must not wait for it. */
-    keyPair: () => Promise<KeyPair>;
     account: WalletAccount;
+    /** Fills this identity's signature slot, or throws when it will not sign the transaction. */
+    signTransaction: (transaction: Transaction) => Promise<Transaction>;
+    /** Signs raw message bytes; absent for an identity that cannot sign messages. */
+    signMessage?: (message: Uint8Array) => Promise<Uint8Array>;
 }
 
 function createIdentity(secretKey: number[], features: readonly `${string}:${string}`[]): Identity {
@@ -157,9 +182,63 @@ function createIdentity(secretKey: number[], features: readonly `${string}:${str
     const publicKey = new Uint8Array(secretKey.slice(32));
     const address = getBase58Decoder().decode(publicKey) as Address;
     let keyPair: Promise<KeyPair> | undefined;
+    // Imported on first use: WebCrypto is async, and registration must not wait for it.
+    const getKeyPair = () => (keyPair ??= createKeyPairFromBytes(new Uint8Array(secretKey)));
     return {
-        keyPair: () => (keyPair ??= createKeyPairFromBytes(new Uint8Array(secretKey))),
         account: { address, publicKey, chains: CHAINS, features, label: WALLET_NAME },
+        signTransaction: async transaction => await partiallySignTransaction([await getKeyPair()], transaction),
+        signMessage: async message => new Uint8Array(await signBytes((await getKeyPair()).privateKey, message)),
+    };
+}
+
+/**
+ * An ML-DSA-44 identity. The account address is the typed-signer PDA, and its
+ * `publicKey` is the PDA's 32 bytes: Wallet Standard and Kit identify accounts
+ * by address, and the 1,312-byte ML-DSA key travels inside each typed signature.
+ */
+function createPqIdentity(pq: { seed: number[]; address: string; bump: number }): Identity {
+    const address = pq.address as Address;
+    let signer: Promise<TypedSigner> | undefined;
+    // Built on first use, with Kit's own typed signer: it signs the raw message
+    // bytes with the PDA as the FIPS 204 context and encodes the 3,734-byte
+    // typed signature (scheme, bump, public key, signature).
+    const getSigner = () =>
+        (signer ??= (async () => {
+            const keys = ml_dsa44.keygen(new Uint8Array(pq.seed));
+            const typedSigner = await createTypedSigner({
+                publicKey: keys.publicKey,
+                scheme: ML_DSA_44_SIGNATURE_SCHEME,
+                sign: (message, context) =>
+                    ml_dsa44.sign(new Uint8Array(message), keys.secretKey, { context: new Uint8Array(context) }),
+            });
+            if (typedSigner.address !== address || typedSigner.bump !== pq.bump) {
+                throw new Error(
+                    `${PQ_LABEL}: the seed derives ${typedSigner.address} (bump ${typedSigner.bump}), ` +
+                        `not the ${address} (bump ${pq.bump}) the build embedded`,
+                );
+            }
+            return typedSigner;
+        })());
+    return {
+        account: {
+            address,
+            publicKey: new Uint8Array(getAddressEncoder().encode(address)),
+            chains: CHAINS,
+            features: ['solana:signTransaction'],
+            label: PQ_LABEL,
+        },
+        signTransaction: async transaction => {
+            if (transaction.messageBytes[0] !== V2_VERSION_BYTE) {
+                throw new Error(
+                    `${PQ_LABEL} signs only transaction v2 (SIMD-0759 typed signers); ` +
+                        `this one starts with 0x${(transaction.messageBytes[0] ?? 0).toString(16).padStart(2, '0')}.`,
+                );
+            }
+            if (!(address in transaction.signatures)) {
+                throw new Error(`${PQ_LABEL}: the transaction does not list ${address} as a signer.`);
+            }
+            return await partiallySignTransactionWithSigners([await getSigner()], transaction);
+        },
     };
 }
 
@@ -169,14 +248,22 @@ function createIdentity(secretKey: number[], features: readonly `${string}:${str
  * loads, and the connector's auto-connect then finds no wallet and gives up.
  */
 function createTestWallet(): { wallet: Wallet; control: TestWalletControl } {
-    const canSignMessage = __MOSAIC_TEST_SIGN_MESSAGE__;
+    const pq = __MOSAIC_TEST_PQ__;
+    // An ML-DSA-44 key cannot produce the Ed25519 signature signMessage callers verify.
+    const canSignMessage = __MOSAIC_TEST_SIGN_MESSAGE__ && !pq;
     const accountFeatures = canSignMessage
         ? (['solana:signTransaction', 'solana:signMessage'] as const)
         : (['solana:signTransaction'] as const);
 
-    const identities = [createIdentity(__MOSAIC_TEST_SECRET_KEY__, accountFeatures)];
-    if (__MOSAIC_TEST_ALT_SECRET_KEY__) {
-        identities.push(createIdentity(__MOSAIC_TEST_ALT_SECRET_KEY__, accountFeatures));
+    const identities: Identity[] = [];
+    if (pq) {
+        identities.push(createPqIdentity(pq));
+    } else {
+        if (!__MOSAIC_TEST_SECRET_KEY__) throw new Error('the build embedded neither a keypair nor an ML-DSA-44 seed');
+        identities.push(createIdentity(__MOSAIC_TEST_SECRET_KEY__, accountFeatures));
+        if (__MOSAIC_TEST_ALT_SECRET_KEY__) {
+            identities.push(createIdentity(__MOSAIC_TEST_ALT_SECRET_KEY__, accountFeatures));
+        }
     }
     let active = 0;
     const current = () => identities[active];
@@ -256,10 +343,7 @@ function createTestWallet(): { wallet: Wallet; control: TestWalletControl } {
             assertDevnet(input.chain);
             const identity = identityFor(input.account);
             if (delayMs > 0) await sleep(delayMs);
-            const signed = await partiallySignTransaction(
-                [await identity.keyPair()],
-                decoder.decode(input.transaction),
-            );
+            const signed = await identity.signTransaction(decoder.decode(input.transaction));
             return new Uint8Array(encoder.encode(signed));
         });
 
@@ -290,7 +374,10 @@ function createTestWallet(): { wallet: Wallet; control: TestWalletControl } {
         },
         'solana:signTransaction': {
             version: '1.0.0',
-            supportedTransactionVersions: ['legacy', 0],
+            // PQ mode advertises only v2, so the app builds v2 for it. Wallet
+            // Standard's published type is still `'legacy' | 0 | 1`, but this
+            // record is untyped and the app reads it as `unknown[]`.
+            supportedTransactionVersions: pq ? [2] : ['legacy', 0],
             signTransaction: async (...inputs: SignTransactionInput[]) => {
                 // Refused before anything is booked: the connector's non-standard
                 // first call (see SignTransactionInput) is not a sign request.
@@ -315,12 +402,11 @@ function createTestWallet(): { wallet: Wallet; control: TestWalletControl } {
                     const output = await handle('signMessage', account, async () => {
                         if (messageRefusal !== null) throw new Error(messageRefusal);
                         const identity = identityFor(account);
+                        if (!identity.signMessage) throw new Error(`${WALLET_NAME}: this account cannot sign messages`);
                         if (delayMs > 0) await sleep(delayMs);
                         // Raw bytes, unprefixed and unhashed: anything else would derive
                         // different confidential keys than the SDK and CLI do.
-                        const signature = new Uint8Array(
-                            await signBytes((await identity.keyPair()).privateKey, message),
-                        );
+                        const signature = await identity.signMessage(message);
                         return { signedMessage: message, signature };
                     });
                     outputs.push(output);
