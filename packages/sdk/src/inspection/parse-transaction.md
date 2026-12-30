@@ -19,13 +19,16 @@ For an indexer, you almost always want `parseConfirmedTransaction`.
 ## Indexing a confirmed transaction
 
 ```ts
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from '@solana/kit';
 import { parseConfirmedTransaction } from '@solana/mosaic-sdk';
 
 const tx = await rpc
     .getTransaction(signature, {
         commitment: 'confirmed',
         encoding: 'base64',
-        maxSupportedTransactionVersion: 1,
+        // The highest version your Kit decodes. The RPC answers a lower value
+        // than the transaction's version with error -32015.
+        maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
     })
     .send();
 
@@ -155,6 +158,14 @@ Detection is best-effort and based purely on the data prefix.
    outer ix can share the same `index`. Don't key rows on `index` alone across
    `flatInnerInstructions`; combine it with the parent outer index (or use
    `stackHeight` plus ordering) when you need a globally-unique key.
+8. **Read the signer scheme from `signers`, not from `signatures`.** A v2
+   transaction (SIMD-0759) can be signed by typed signers such as ML-DSA-44.
+   `signers[i].scheme` is `'ed25519'`, `'ml-dsa-44'` or `'unknown'`, and the
+   matching `signatures` value is the whole typed signature (3,734 bytes for
+   ML-DSA-44), not a 64-byte Ed25519 signature, so never derive a transaction
+   ID from it. A Kit that can't decode v2 throws a `SolanaError` with code
+   `SOLANA_ERROR__TRANSACTION__VERSION_NUMBER_NOT_SUPPORTED` from every parse
+   function, so catch it in a pipeline that may see newer transactions.
 
 ## Regenerating on-chain test fixtures
 

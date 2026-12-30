@@ -6,15 +6,64 @@ packages:
 # 14-day soak for newly published versions. A security fix younger than that
 # goes in minimumReleaseAgeExclude as an exact 'name@version' entry.
 minimumReleaseAge: 20160
-minimumReleaseAgeExclude: []
+# SPIKE ONLY (HOO-3263): Kit experimental is younger than the 14-day soak.
+minimumReleaseAgeExclude:
+  - '@solana/accounts@8.7.0-experimental-20261222145545'
+  - '@solana/addresses@8.7.0-experimental-20261222145545'
+  - '@solana/assertions@8.7.0-experimental-20261222145545'
+  - '@solana/codecs@8.7.0-experimental-20261222145545'
+  - '@solana/codecs-core@8.7.0-experimental-20261222145545'
+  - '@solana/codecs-data-structures@8.7.0-experimental-20261222145545'
+  - '@solana/codecs-numbers@8.7.0-experimental-20261222145545'
+  - '@solana/codecs-strings@8.7.0-experimental-20261222145545'
+  - '@solana/errors@8.7.0-experimental-20261222145545'
+  - '@solana/fast-stable-stringify@8.7.0-experimental-20261222145545'
+  - '@solana/fixed-points@8.7.0-experimental-20261222145545'
+  - '@solana/functional@8.7.0-experimental-20261222145545'
+  - '@solana/instruction-plans@8.7.0-experimental-20261222145545'
+  - '@solana/instructions@8.7.0-experimental-20261222145545'
+  - '@solana/keys@8.7.0-experimental-20261222145545'
+  - '@solana/kit@8.7.0-experimental-20261222145545'
+  - '@solana/nominal-types@8.7.0-experimental-20261222145545'
+  - '@solana/offchain-messages@8.7.0-experimental-20261222145545'
+  - '@solana/options@8.7.0-experimental-20261222145545'
+  - '@solana/plugin-core@8.7.0-experimental-20261222145545'
+  - '@solana/plugin-interfaces@8.7.0-experimental-20261222145545'
+  - '@solana/program-client-core@8.7.0-experimental-20261222145545'
+  - '@solana/programs@8.7.0-experimental-20261222145545'
+  - '@solana/promises@8.7.0-experimental-20261222145545'
+  - '@solana/react@8.7.0-experimental-20261222145545'
+  - '@solana/rpc@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-api@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-parsed-types@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-spec@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-spec-types@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-subscriptions@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-subscriptions-api@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-subscriptions-channel-websocket@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-subscriptions-spec@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-transformers@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-transport-http@8.7.0-experimental-20261222145545'
+  - '@solana/rpc-types@8.7.0-experimental-20261222145545'
+  - '@solana/signers@8.7.0-experimental-20261222145545'
+  - '@solana/subscribable@8.7.0-experimental-20261222145545'
+  - '@solana/sysvars@8.7.0-experimental-20261222145545'
+  - '@solana/transaction-confirmation@8.7.0-experimental-20261222145545'
+  - '@solana/transaction-introspection@8.7.0-experimental-20261222145545'
+  - '@solana/transaction-messages@8.7.0-experimental-20261222145545'
+  - '@solana/transactions@8.7.0-experimental-20261222145545'
+  - '@solana/wallet-account-signer@8.7.0-experimental-20261222145545'
+  - '@solana/webcrypto-ed25519-polyfill@8.7.0-experimental-20261222145545'
 # No dependency may run install/build scripts unless named here after review.
 onlyBuiltDependencies: []
 # Reviewed and kept unbuilt (pnpm 10 already skipped their scripts). Each install
 # script is only a fallback: esbuild (via tsx) and unrs-resolver (via
 # eslint-config-next) load their native binary from a platform optional dependency;
 # bufferutil and utf-8-validate (via rpc-websockets) load bundled prebuilds, and
-# ws falls back to plain JS without them.
+# ws falls back to plain JS without them. agent-browser ships every platform's
+# native binary in its tarball; its postinstall only re-downloads a missing one.
 ignoredBuiltDependencies:
+  - agent-browser
   - bufferutil
   - esbuild
   - unrs-resolver

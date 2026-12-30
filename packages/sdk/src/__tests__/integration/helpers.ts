@@ -9,6 +9,7 @@ import type {
     Signature,
     TransactionSigner,
 } from '@solana/kit';
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from '@solana/kit';
 import type { FullTransaction } from '../../transaction-util.js';
 import { setTimeout as sleep } from 'timers/promises';
 import type { Client } from './setup.js';
@@ -159,7 +160,11 @@ export function assertTxSuccess(signature: string): void {
  */
 export async function assertTxLanded(rpc: Rpc<SolanaRpcApi>, signature: Signature): Promise<void> {
     const tx = await rpc
-        .getTransaction(signature, { commitment: 'confirmed', encoding: 'base64', maxSupportedTransactionVersion: 1 })
+        .getTransaction(signature, {
+            commitment: 'confirmed',
+            encoding: 'base64',
+            maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+        })
         .send();
     expect(tx).not.toBeNull();
     expect(tx?.meta?.err).toBeNull();
@@ -217,7 +222,11 @@ export async function assertMemo(
     commitment: Commitment = 'confirmed', // method doesn't support processed commitment
 ): Promise<void> {
     const transaction = await rpc
-        .getTransaction(transactionId, { commitment, encoding: 'base64', maxSupportedTransactionVersion: 1 })
+        .getTransaction(transactionId, {
+            commitment,
+            encoding: 'base64',
+            maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+        })
         .send();
     const logs = transaction?.meta?.logMessages;
     expect(transaction?.meta?.logMessages).toBeDefined();

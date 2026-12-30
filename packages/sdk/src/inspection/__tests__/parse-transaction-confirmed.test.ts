@@ -44,6 +44,12 @@ describe('parseConfirmedTransaction (on-chain confirmed snapshots)', () => {
     it('attaches inner CPI instructions under their outer parent (MintTo flow)', () => {
         const result = parse('mintToConfirmed');
 
+        // A landed legacy/v0 transaction: every signer signed, all with Ed25519.
+        expect(result.signers.length).toBeGreaterThan(0);
+        expect(result.signers[0].address).toBe(result.feePayer);
+        expect(result.signers.every(s => s.scheme === 'ed25519' && s.signed)).toBe(true);
+        expect(result.signers.map(s => s.address)).toEqual(Object.keys(result.signatures));
+
         // Outer ixs: idempotent ATA create + MintTo (2 outer ixs).
         expect(result.instructions).toHaveLength(2);
         const [ataCreate, mintTo] = result.instructions;

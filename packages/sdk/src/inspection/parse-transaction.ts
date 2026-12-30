@@ -172,11 +172,36 @@ export type ParsedTransactionInstruction =
     | ParsedSystemInstructionEntry
     | UnparsedInstructionEntry;
 
+/**
+ * The signature scheme a transaction signer signed with. Legacy, v0 and v1
+ * transactions are signed with Ed25519 only. A v2 transaction (SIMD-0759) can
+ * also carry typed signatures, such as ML-DSA-44 from a typed-signer address.
+ * `'unknown'` covers a scheme this parser doesn't recognize and an unsigned v2
+ * slot, which carries no scheme.
+ */
+export type SignerScheme = 'ed25519' | 'ml-dsa-44' | 'unknown';
+
+export interface ParsedTransactionSigner {
+    address: Address;
+    /** Read from the signature bytes; see {@link SignerScheme}. */
+    scheme: SignerScheme;
+    /** False when the signature slot is still empty. */
+    signed: boolean;
+}
+
 export interface ParsedTokenTransaction {
     version: TransactionVersion;
     feePayer: Address;
-    /** Address-keyed map of signatures (null when not yet signed). */
+    /**
+     * Address-keyed map of signatures (null when not yet signed). For an
+     * Ed25519 signer this is the 64-byte signature. For a typed signer in a v2
+     * transaction it is the whole typed signature (an ML-DSA-44 one is 3,734
+     * bytes: scheme, bump, public key and signature), so don't treat it as a
+     * transaction ID. Read the scheme from {@link ParsedTokenTransaction.signers}.
+     */
     signatures: Record<string, Uint8Array | null>;
+    /** Every required signer in message order (fee payer first), with its signature scheme. */
+    signers: ParsedTransactionSigner[];
     instructions: ParsedTransactionInstruction[];
     summary: Record<TokenInstructionCategory, number>;
     /** All Token-2022 instructions in order. */
@@ -525,6 +550,49 @@ function classifyByProgram(ix: Instruction, index: number): ParsedTransactionIns
     return { ...base, programLabel: 'unknown', category: 'other' };
 }
 
+// SIMD-0759 typed signatures: `scheme (1) || bump (1) || public key (1,312) ||
+// signature (2,420)` for ML-DSA-44. Kit's decoder keeps that whole value in a v2
+// transaction's signatures map, and strips the scheme byte from an Ed25519
+// signature so it stays 64 bytes. Local constants because Kit 8.5 doesn't export
+// ML_DSA_44_SIGNATURE_SCHEME / getTypedSignatureLength yet; switch to Kit's once
+// its main branch ships transaction v2.
+const ED25519_SIGNATURE_LENGTH = 64;
+const ML_DSA_44_SIGNATURE_SCHEME_ID = 1;
+const ML_DSA_44_TYPED_SIGNATURE_LENGTH = 3734;
+
+/**
+ * Reads the signature scheme from a decoded signature. `ed25519Only` says the
+ * transaction version can only carry Ed25519 signatures (legacy, v0, v1), which
+ * also settles the scheme of an unsigned slot.
+ *
+ * @internal Exported for tests; not part of the package API.
+ */
+export function getSignerScheme(signature: ReadonlyUint8Array | null, ed25519Only: boolean): SignerScheme {
+    if (!signature) return ed25519Only ? 'ed25519' : 'unknown';
+    if (signature.length === ED25519_SIGNATURE_LENGTH) return 'ed25519';
+    if (signature.length === ML_DSA_44_TYPED_SIGNATURE_LENGTH && signature[0] === ML_DSA_44_SIGNATURE_SCHEME_ID) {
+        return 'ml-dsa-44';
+    }
+    return 'unknown';
+}
+
+function readSignatures(
+    signatures: Record<string, ReadonlyUint8Array | Uint8Array | null>,
+    version: TransactionVersion,
+): Pick<ParsedTokenTransaction, 'signatures' | 'signers'> {
+    // Written as a list of the Ed25519-only versions rather than `version !== 2`:
+    // version 2 isn't in Kit 8.5's TransactionVersion, so comparing to it doesn't compile there.
+    const ed25519Only = version === 'legacy' || version === 0 || version === 1;
+    const sigRecord: Record<string, Uint8Array | null> = {};
+    const signers: ParsedTransactionSigner[] = [];
+    // Kit builds the map in signer order, fee payer first.
+    for (const [addr, sig] of Object.entries(signatures)) {
+        sigRecord[addr] = sig ? new Uint8Array(sig) : null;
+        signers.push({ address: addr as Address, scheme: getSignerScheme(sig, ed25519Only), signed: Boolean(sig) });
+    }
+    return { signatures: sigRecord, signers };
+}
+
 function buildResult(
     decompiled: { instructions: ReadonlyArray<Instruction>; feePayer: { address: Address } },
     signatures: Record<string, ReadonlyUint8Array | Uint8Array | null>,
@@ -537,15 +605,10 @@ function buildResult(
         return entry;
     });
 
-    const sigRecord: Record<string, Uint8Array | null> = {};
-    for (const [addr, sig] of Object.entries(signatures)) {
-        sigRecord[addr] = sig ? new Uint8Array(sig) : null;
-    }
-
     return {
         version,
         feePayer: decompiled.feePayer.address,
-        signatures: sigRecord,
+        ...readSignatures(signatures, version),
         instructions,
         summary,
         token2022Instructions: instructions.filter(
@@ -624,7 +687,8 @@ export interface ConfirmedInnerInstruction {
 
 /**
  * The shape we need from a kit `getTransaction` response (encoding: 'base64',
- * maxSupportedTransactionVersion: 1). Pass the response object directly.
+ * maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION from
+ * `@solana/kit`). Pass the response object directly.
  */
 export interface ConfirmedTransactionInput {
     /** [base64WireTransaction, 'base64'] tuple, or just the raw bytes. */
@@ -686,13 +750,9 @@ export interface ParsedConfirmedTransaction extends ParsedTokenTransaction {
 }
 
 /**
- * Compute role flags for the resolved account list using the conventions
- * documented on the message header. v0 LUT-loaded writables come right after
- * the static accounts; readonlys come last.
- */
-/**
- * Every compiled message variant the decoder can return: legacy, v0 and v1.
- * v1 carries no `instructions` field, so read instructions through
+ * Every compiled message variant the decoder can return: legacy, v0, v1, and
+ * v2 (SIMD-0759) on a Kit that decodes it. v1 and v2 share one message layout
+ * with no `instructions` field, so read instructions through
  * {@link getCompiledInstructions} rather than off the message directly.
  */
 type DecodedCompiledMessage = CompiledTransactionMessage & CompiledTransactionMessageWithLifetime;
@@ -700,15 +760,23 @@ type DecodedCompiledMessage = CompiledTransactionMessage & CompiledTransactionMe
 type CompiledInstruction = { programAddressIndex: number; accountIndices?: number[]; data?: ReadonlyUint8Array };
 
 /**
- * Normalizes a compiled message's instructions into the legacy/v0 shape. v1
- * splits each instruction across two parallel arrays: the program index lives
- * in `instructionHeaders`, the account indices and data in `instructionPayloads`.
+ * Normalizes a compiled message's instructions into the legacy/v0 shape. The
+ * v1 layout, which v2 reuses, splits each instruction across two parallel
+ * arrays: the program index lives in `instructionHeaders`, the account indices
+ * and data in `instructionPayloads`.
+ *
+ * Picks the layout by shape, not by version number: a version list would send
+ * the next version that reuses the layout down the wrong branch (as v2 was),
+ * and `version === 2` doesn't compile against a Kit whose version union stops
+ * at 1.
+ *
+ * @internal Exported for tests; not part of the package API.
  */
-function getCompiledInstructions(compiled: DecodedCompiledMessage): readonly CompiledInstruction[] {
-    if (compiled.version !== 1) return compiled.instructions;
+export function getCompiledInstructions(compiled: DecodedCompiledMessage): readonly CompiledInstruction[] {
+    if (!('instructionHeaders' in compiled)) return compiled.instructions;
     return compiled.instructionHeaders.map((header, i) => {
         const payload = compiled.instructionPayloads[i];
-        if (!payload) throw new Error(`v1 message is missing the payload for instruction ${i}`);
+        if (!payload) throw new Error(`v${compiled.version} message is missing the payload for instruction ${i}`);
         return {
             programAddressIndex: header.programAccountIndex,
             accountIndices: payload.instructionAccountIndices,
@@ -722,6 +790,12 @@ function decodeCompiledMessage(messageBytes: ReadonlyUint8Array): DecodedCompile
     return compiled as DecodedCompiledMessage;
 }
 
+/**
+ * Compute role flags for the resolved account list using the conventions
+ * documented on the message header. v0 LUT-loaded writables come right after
+ * the static accounts; readonlys come last. v1 and v2 messages have no lookup
+ * tables, so their account list is the static accounts alone.
+ */
 function buildResolvedAccountMetas(
     compiled: DecodedCompiledMessage,
     loadedAddresses?: { writable: readonly (Address | string)[]; readonly: readonly (Address | string)[] } | null,
@@ -795,8 +869,10 @@ function innerToInstruction(inner: ConfirmedInnerInstruction, accountMetas: Acco
  * `outerInstruction.innerInstructions`.
  *
  * The response should be fetched with `encoding: 'base64'` and
- * `maxSupportedTransactionVersion: 1` so the wire bytes, inner instructions,
- * and `loadedAddresses` (for v0) all come back together.
+ * `maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION` (from
+ * `@solana/kit`) so the wire bytes, inner instructions, and `loadedAddresses`
+ * (for v0) all come back together. The RPC answers a lower version than the
+ * transaction's with error -32015 instead of the transaction.
  */
 export function parseConfirmedTransaction(input: ConfirmedTransactionInput): ParsedConfirmedTransaction {
     const wireBytes =
@@ -841,16 +917,11 @@ export function parseConfirmedTransaction(input: ConfirmedTransactionInput): Par
         }
     }
 
-    const sigRecord: Record<string, Uint8Array | null> = {};
-    for (const [addr, sig] of Object.entries(tx.signatures)) {
-        sigRecord[addr] = sig ? new Uint8Array(sig) : null;
-    }
-
     const allInstructions: ParsedTransactionInstruction[] = [...outer, ...flatInners];
     return {
         version: compiled.version,
         feePayer: accountMetas[0].address,
-        signatures: sigRecord,
+        ...readSignatures(tx.signatures, compiled.version),
         instructions: outer,
         summary,
         token2022Instructions: allInstructions.filter(

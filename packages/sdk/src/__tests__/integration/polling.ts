@@ -11,6 +11,7 @@ import {
     getSignatureFromTransaction,
     isSolanaError,
     lamports,
+    MAX_SUPPORTED_TRANSACTION_VERSION,
     signTransactionMessageWithSigners,
 } from '@solana/kit';
 import type { FullTransaction } from '../../transaction-util.js';
@@ -131,7 +132,7 @@ export async function sendAndPollConfirm(
                 .getTransaction(signature, {
                     commitment: 'confirmed',
                     encoding: 'base64',
-                    maxSupportedTransactionVersion: 1,
+                    maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
                 })
                 .send()
                 .catch(() => null);

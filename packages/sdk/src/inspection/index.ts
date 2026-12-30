@@ -54,4 +54,6 @@ export type {
     RawTransactionInput,
     TokenInstructionCategory,
     ProgramLabel,
+    SignerScheme,
+    ParsedTransactionSigner,
 } from './parse-transaction.js';

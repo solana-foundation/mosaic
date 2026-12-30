@@ -14,6 +14,7 @@ import {
     assertIsTransactionWithBlockhashLifetime,
 } from '@solana/kit';
 import { getRpcUrl, getWsUrl, getCommitment } from '@/lib/solana/rpc';
+import { prepareForSigning } from '@/lib/solana/prepare-transaction';
 import type { FullTransaction } from '@/lib/solana/types';
 
 /**
@@ -101,7 +102,7 @@ export async function executeTokenAction<TOptions extends BaseOptions, TResult e
         });
 
         // Sign and send the transaction
-        const signedTransaction = await signTransactionMessageWithSigners(transaction);
+        const signedTransaction = await signTransactionMessageWithSigners(prepareForSigning(transaction));
         assertIsTransactionWithBlockhashLifetime(signedTransaction);
         await sendAndConfirmTransactionFactory({ rpc, rpcSubscriptions })(signedTransaction, {
             commitment: getCommitment(),
